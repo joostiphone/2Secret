@@ -22,6 +22,7 @@ pub fn ItemView(id: String) -> Element {
     let vault = s.vault(&vault_id);
     let can_write = vault.as_ref().is_some_and(|v| v.role.can_write());
     let vault_name = vault.map(|v| v.name).unwrap_or_default();
+    let rsa_ssh = twosecret_core::ssh::is_rsa(&item);
     let reused = item
         .password()
         .map(|pw| s.all_items().filter(|(_, o)| o.id != item.id && !o.is_trashed() && o.password() == Some(pw)).count())
@@ -172,6 +173,33 @@ pub fn ItemView(id: String) -> Element {
                 }
                 if reused > 0 {
                     div { class: "warn-box", "{t(\"wt.reused_item\")} ({reused})" }
+                }
+                if rsa_ssh && !trashed {
+                    div { class: "warn-box",
+                        {t("ssh.rsa_tip")}
+                        if can_write {
+                            div { style: "margin-top:10px",
+                                button { class: "btn small",
+                                    onclick: {
+                                        let old = item.clone();
+                                        let vault = vault_id.clone();
+                                        move |_| match twosecret_core::ssh::ed25519_successor(&old) {
+                                            Ok(new) => {
+                                                let vault = vault.clone();
+                                                if let Some(new_id) = mutate(move |s| s.add_item(&vault, new)) {
+                                                    *SELECTED.write() = Some(new_id);
+                                                    toast(t("ssh.made_ed25519"));
+                                                }
+                                            }
+                                            Err(e) => toast_err(&e.to_string()),
+                                        }
+                                    },
+                                    Icon { name: "key", size: 14 }
+                                    {t("ssh.make_ed25519")}
+                                }
+                            }
+                        }
+                    }
                 }
                 for (title , fields) in sections {
                     div { class: "section", key: "sec-{title}",
