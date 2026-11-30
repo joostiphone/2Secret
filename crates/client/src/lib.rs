@@ -20,6 +20,9 @@ pub mod flows;
 pub mod dav;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod folder;
+// HTTPS with a post-quantum key exchange (the browser does the web vault's).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod http;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod update;
 
@@ -131,7 +134,7 @@ pub struct Client {
 fn build_http() -> reqwest::Client {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        reqwest::Client::builder()
+        http::builder()
             .user_agent(concat!("2Secret/", env!("CARGO_PKG_VERSION")))
             .timeout(std::time::Duration::from_secs(60))
             .connect_timeout(std::time::Duration::from_secs(15))
