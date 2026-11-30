@@ -2,9 +2,3 @@ Post-quantum verbindingen, en een tip voor oudere SSH-sleutels.
 
 - 2Secret maakt nu verbinding met de server via X25519MLKEM768, een sleuteluitwisseling die een toekomstige quantumcomputer niet kan breken, net als Safari en Chrome. Je kluis was al end-to-end versleuteld.
 - Een SSH-sleutel-item met een RSA-sleutel stelt voor er met één tik een Ed25519-sleutel voor in de plaats te maken. De RSA-sleutel blijft staan tot je hem verwijdert.
-
-Ook nieuw sinds 1.16.0:
-- Een export van 1Password (.1pux) importeren werkt weer. 1.16.0 weigerde zulke bestanden met "export.data missing from .1pux file".
-- Krijgt een gedeelde kluis een nieuwe sleutel, dan bewijst die dat hij is gemaakt door iemand die de oude had; een sleutel zonder dat bewijs wordt geweigerd. Werk 2Secret bij op de apparaten van alle leden.
-- Op de iPad zijn de lijst met items en de bovenbalk afgeronde kaarten, liggend en staand, en lijnt de bovenbalk uit met de inhoud eronder.
-- Instellingen → Over linkt naar de 2Secret-community op Reddit.
