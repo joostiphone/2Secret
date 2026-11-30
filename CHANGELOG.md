@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.17.0
+
+- Post-quantum connections: the apps, the command line and the agent make
+  every HTTPS connection with rustls on aws-lc-rs, which offers the hybrid key
+  exchange X25519MLKEM768 (ML-KEM-768 with X25519, as browsers do) first and
+  falls back to X25519 or P-256 for servers without it. Traffic recorded
+  today, such as the login's authentication key and the metadata, can't be
+  decrypted later with a quantum computer. `sync.2secret.app` supports it.
+  The vault was already end-to-end encrypted.
+- Updates are signed with ML-DSA-65 (FIPS 204) next to Ed25519
+  (`update.json.mldsa.sig`, `SHA256SUMS.mldsa.sig`). From this version on,
+  the apps, and servers set up with `deploy/proxmox/install.sh`, only install
+  an update whose two signatures are both valid; the server script checks
+  ML-DSA with OpenSSL 3.5 (Debian 13) and Ed25519 alone, with a warning, on
+  an older OpenSSL. Versions up to 1.16.4 update to 1.17.0 on the Ed25519
+  signature as before. See docs/UPDATES.md.
+- SSH Key items with an RSA key show a tip, with a button that makes an
+  Ed25519 key in a new item (the same title with "(Ed25519)", websites and
+  tags). The RSA item stays until you delete it.
+- Nothing is sealed to an X25519 public key of small order any more (opening
+  already refused such keys): with one, anyone could work out the key of the
+  box. Keys that 2Secret makes never have a small order.
+- cookie 0.18.3 (RUSTSEC-2026-0594). 2Secret was not affected: the code is
+  not built.
+
 ## 1.16.4
 
 - url 2.5.9 (RUSTSEC-2026-0592): `Url::origin()` on a `blob:` URL called

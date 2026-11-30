@@ -1,11 +1,13 @@
-2Secret 1.16.4
+2Secret 1.17.0
 
 WHAT'S NEW
-- A security update of a building block 2Secret uses for web addresses (url 2.5.9): a web address with thousands of nested "blob:" prefixes could crash a program that asked for its origin. 2Secret itself never asks for that, so you will not notice a difference.
-- Everything else is as in 1.16.3: safer shared vaults, rounded cards on iPad in every orientation, a top bar that lines up next to scroll bars, and a link to r/2Secret.
+- Post-quantum connections: 2Secret now talks to the server with X25519MLKEM768, a key exchange that a future quantum computer can't break, as Safari and Chrome do. Your vault was already end-to-end encrypted; now the connection is ready for quantum computers too.
+- SSH keys: an SSH Key item with an RSA key shows a tip, with a button that makes an Ed25519 key in a new item. The RSA item stays until you delete it.
+- Under the hood: sharing refuses forged keys of small order.
 
 PLEASE TEST
-1. As in 1.16.3: in a shared vault, remove a member or use Replace vault key. Your other devices and the remaining members should take the new key without a message that a key was refused.
-2. As always: syncing with your other devices, AutoFill in Safari with Face ID or Touch ID, and opening the website of an item.
+1. Sign in and sync with your other devices as usual: this version uses a new TLS library for every connection. Also check that website icons appear and that the breach check (Have I Been Pwned) works.
+2. Add an SSH Key item and paste a public key starting with "ssh-rsa " into its public key field. The item should show the tip; tap "Make an Ed25519 key" and check the new item.
+3. As always: AutoFill in Safari with Face ID or Touch ID, and opening the website of an item.
 
 Found something? Take a screenshot and share it as beta feedback, or send feedback from the TestFlight app.

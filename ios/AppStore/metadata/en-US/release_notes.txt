@@ -1,5 +1,9 @@
-Importing from 1Password works again, safer shared vaults, and a tidier layout on iPad.
+Post-quantum connections, and a tip for older SSH keys.
 
+- 2Secret now connects to the server with X25519MLKEM768, a key exchange that a future quantum computer can't break, as Safari and Chrome do. Your vault was already end-to-end encrypted.
+- An SSH Key item with an RSA key suggests making an Ed25519 key in its place, with one tap. The RSA key stays until you delete it.
+
+Also new since 1.16.0:
 - Importing a 1Password export (.1pux) works again. 1.16.0 refused such files with "export.data missing from .1pux file".
 - When a shared vault gets a new key, the key proves it was made by someone who had the old one; a key without that proof is refused. Update 2Secret on every member's device.
 - On iPad, the item list and the top bar are rounded cards, in landscape and in portrait, and the top bar lines up with the content below it.
