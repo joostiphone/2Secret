@@ -669,7 +669,9 @@ unreadable one.
 
 The desktop and Android apps can check for updates; this is off by default
 and only contacts GitHub. An update is installed only if its manifest
-carries an Ed25519 signature from a key built into the app, is for a newer
+carries an Ed25519 signature from a key built into the app and, once the app
+has an ML-DSA-65 key built in, an ML-DSA signature as well (post-quantum:
+both must be forged to get an update in), is for a newer
 version (no downgrades), and the installer comes from that version's GitHub
 release with exactly the signed size and SHA-256. The downloaded update is
 verified again right before it is installed. Details:

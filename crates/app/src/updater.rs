@@ -98,6 +98,7 @@ mod imp {
     const DAY: i64 = 24 * 3600;
     const MANIFEST: &str = "update.json";
     const SIGNATURE: &str = "update.json.sig";
+    const ML_DSA_SIGNATURE: &str = "update.json.mldsa.sig";
     /// Holds the version being installed; still there at the next start
     /// means the installation did not finish.
     const ATTEMPT: &str = "attempt";
@@ -165,7 +166,8 @@ mod imp {
         let dir = dir();
         let json = std::fs::read(dir.join(MANIFEST)).ok()?;
         let signature = std::fs::read_to_string(dir.join(SIGNATURE)).ok()?;
-        let update = Update::verify(json, &signature).ok()?;
+        let ml_dsa = std::fs::read_to_string(dir.join(ML_DSA_SIGNATURE)).ok();
+        let update = Update::verify(json, &signature, ml_dsa.as_deref()).ok()?;
         if !update.manifest.is_newer_than(VERSION) {
             return None;
         }
@@ -351,6 +353,9 @@ mod imp {
             std::fs::create_dir_all(&dir)?;
             std::fs::write(dir.join(asset.name()), &bytes)?;
             std::fs::write(dir.join(SIGNATURE), &stage.signature)?;
+            if let Some(ml_dsa) = &stage.ml_dsa_signature {
+                std::fs::write(dir.join(ML_DSA_SIGNATURE), ml_dsa)?;
+            }
             // The manifest last: without it nothing is installed.
             std::fs::write(dir.join(MANIFEST), &stage.json)
         })

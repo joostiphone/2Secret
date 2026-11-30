@@ -1,0 +1,8 @@
+# ML-DSA-65 public keys (FIPS 204; base64 of 1952 bytes, one per line) whose
+# signature on update.json (update.json.mldsa.sig) the apps require next to
+# the Ed25519 one in update_keys.txt. With none here, only Ed25519 is
+# checked. The Release workflow signs with the private key (a base64 seed) in
+# the UPDATE_SIGNING_KEY_MLDSA repository secret, and refuses to release
+# without it once a key is listed. Make a key with
+#   cargo run -q -p twosecret-core --example update-signing -- keygen
+# and see docs/UPDATES.md. Keep deploy/proxmox/install.sh in step.

@@ -27,12 +27,15 @@ An update could replace everything that protects your vault, so the apps
 install nothing on the word of the network alone:
 
 - Every release has an `update.json` with the version, the release page and,
-  per platform, the installer's URL, size and SHA-256, and an
-  `update.json.sig`: an **Ed25519 signature** over the exact bytes of
-  `update.json`.
-- The apps contain the public key(s) that may sign updates
-  (`crates/core/src/update_keys.txt`). A manifest with any other signature, or
-  none, is rejected.
+  per platform, the installer's URL, size and SHA-256, and two signatures
+  over its exact bytes: `update.json.sig` (**Ed25519**) and
+  `update.json.mldsa.sig` (**ML-DSA-65**, FIPS 204, a post-quantum signature
+  that a quantum computer can't forge either).
+- The apps contain the public keys that may sign updates
+  (`crates/core/src/update_keys.txt` and `update_keys_mldsa.txt`) and
+  require **both** signatures: forging one of the two is not enough. A
+  manifest with any other signature, or one missing, is rejected. (Versions
+  built while `update_keys_mldsa.txt` lists no key check Ed25519 only.)
 - The installer must come from that version's GitHub release
   (`https://github.com/joostiphone/2Secret/releases/download/v<version>/`) and
   match the signed size and SHA-256 exactly. Downloads are size-limited and
@@ -46,9 +49,15 @@ This protects against tampered downloads, mirrors, interception of the
 connection and a release asset replaced afterwards. Because installers are
 only accepted from this repository's releases over HTTPS, the private key
 alone is not enough to push an update either. Someone who can run the
-Release workflow, or who has the private key, can sign an update; keep the
-`UPDATE_SIGNING_KEY` secret and the repository's write access to people you
-trust, and require two-factor authentication on GitHub.
+Release workflow, or who has both private keys, can sign an update; keep the
+`UPDATE_SIGNING_KEY` and `UPDATE_SIGNING_KEY_MLDSA` secrets and the
+repository's write access to people you trust, and require two-factor
+authentication on GitHub.
+
+Servers set up with `deploy/proxmox/install.sh` check both signatures too
+before their nightly update, with OpenSSL. OpenSSL checks ML-DSA from
+version 3.5 (Debian 13); on a system with an older OpenSSL the script checks
+the Ed25519 signature only and says so.
 
 ## Checking a download
 
@@ -69,7 +78,19 @@ sha256sum --check --ignore-missing SHA256SUMS     # every file you downloaded: O
 
 Releases up to 1.9.1 have no `SHA256SUMS.sig`.
 
-## For maintainers: the signing key
+Releases signed with ML-DSA also have `SHA256SUMS.mldsa.sig`. With OpenSSL
+3.5 or newer:
+
+```sh
+# The public key from crates/core/src/update_keys_mldsa.txt, as a DER file.
+{ printf '\x30\x82\x07\xb2\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x03\x12\x03\x82\x07\xa1\x00'
+  printf '%s' "<the key>" | openssl base64 -d -A; } > 2secret-mldsa.der
+openssl base64 -d -A -in SHA256SUMS.mldsa.sig > SHA256SUMS.mldsa.bin
+openssl pkeyutl -verify -pubin -keyform DER -inkey 2secret-mldsa.der -rawin \
+  -in SHA256SUMS -sigfile SHA256SUMS.mldsa.bin    # "Signature Verified Successfully"
+```
+
+## For maintainers: the signing keys
 
 The **Release** workflow writes `update.json`
 (`scripts/update-manifest.py`) and signs it with the private key in the
@@ -78,6 +99,13 @@ checks the signature against `update_keys.txt` so a release is never signed
 with a key the apps reject. Without the secret the release has no
 `update.json` and the apps do not offer it as an update (the workflow shows a
 warning).
+
+Once `update_keys_mldsa.txt` lists a key, the workflow also signs with the
+ML-DSA-65 key in `UPDATE_SIGNING_KEY_MLDSA`, with the apps' own code
+(`crates/core/examples/update-signing.rs`), and checks that signature
+against `update_keys_mldsa.txt` in the same way. Without that secret, or
+with a key the apps would reject, the release stops: apps built with the
+key would not take a release without its signature.
 
 Set it up once: *Settings → Secrets and variables → Actions → New repository
 secret*, name `UPDATE_SIGNING_KEY`, value the complete PEM file including the
@@ -107,3 +135,23 @@ apps only trust the keys they were built with, so change keys in two steps:
 If the private key leaks, remove its public key from `update_keys.txt` and
 release a version signed with a new key straight away; apps that are still
 older will not update automatically to it and need a manual download once.
+
+### The ML-DSA key
+
+To make the key (needs Rust, from a checkout of this repository):
+
+```sh
+cargo run -q -p twosecret-core --example update-signing -- keygen 2secret-update-mldsa.key
+```
+
+It writes the private key (a 32-byte seed, base64) to the file, readable by
+you only, and prints the public key. Put the file's contents in the
+repository secret `UPDATE_SIGNING_KEY_MLDSA` **before** the public key goes
+into `update_keys_mldsa.txt` and `UPDATE_KEYS_MLDSA` in
+`deploy/proxmox/install.sh` (a test checks that both list the same keys):
+from the first release with the public key, the workflow signs with ML-DSA
+and those apps require it. Keep an offline backup, as with the Ed25519 key.
+`UPDATE_SIGNING_KEY_MLDSA=… cargo run -q -p twosecret-core --example
+update-signing -- public` prints the public key of a private key, to check a
+backup. Changing or revoking the ML-DSA key works in the same two steps as
+for Ed25519, in `update_keys_mldsa.txt`.

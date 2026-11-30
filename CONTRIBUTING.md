@@ -77,8 +77,10 @@ UI changes and commit the result.
 The apps only update to releases with a signed `update.json`, which the
 workflow makes when the repository secret `UPDATE_SIGNING_KEY` holds the
 Ed25519 private key (PEM) belonging to a public key in
-`crates/core/src/update_keys.txt`. See [docs/UPDATES.md](docs/UPDATES.md) for
-setting it up and changing keys.
+`crates/core/src/update_keys.txt`. Once `crates/core/src/update_keys_mldsa.txt`
+lists an ML-DSA key, the secret `UPDATE_SIGNING_KEY_MLDSA` must hold its
+private key too, or the release stops. See [docs/UPDATES.md](docs/UPDATES.md)
+for setting them up and changing keys.
 
 ### Signing the macOS app
 

@@ -1,15 +1,18 @@
 //! Signed updates.
 //!
 //! Every release carries `update.json`, which lists the installer the apps
-//! update with for each platform, with its size and SHA-256, and
-//! `update.json.sig`, an Ed25519 signature over the exact bytes of
-//! `update.json`. The Release workflow makes both, signing with the private
-//! key in the `UPDATE_SIGNING_KEY` repository secret. An app only installs an
-//! update when:
+//! update with for each platform, with its size and SHA-256, and two
+//! signatures over its exact bytes: `update.json.sig` (Ed25519) and
+//! `update.json.mldsa.sig` (ML-DSA-65, FIPS 204, which a quantum computer
+//! can't forge). The Release workflow makes them with the private keys in
+//! the `UPDATE_SIGNING_KEY` and `UPDATE_SIGNING_KEY_MLDSA` repository
+//! secrets. An app only installs an update when:
 //!
-//! - the signature verifies with one of the public keys built into the app
-//!   ([`public_keys`]), so a changed manifest, or one from anywhere else, is
-//!   rejected;
+//! - the Ed25519 signature verifies with one of the public keys built into
+//!   the app ([`public_keys`]), and so does the ML-DSA signature as soon as
+//!   the app has ML-DSA keys built in ([`ml_dsa_public_keys`]): a changed
+//!   manifest, or one from anywhere else, is rejected, and forging one
+//!   signature is not enough;
 //! - its version is newer than the running one, so an old (validly signed)
 //!   manifest cannot downgrade the app to a version with known problems;
 //! - the installer comes from this version's GitHub release and has exactly
@@ -18,6 +21,7 @@
 use std::collections::BTreeMap;
 
 use ed25519_dalek::{Signature, VerifyingKey};
+use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa65};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -28,6 +32,11 @@ use crate::{Error, Result};
 pub const MANIFEST_URL: &str = "https://github.com/joostiphone/2Secret/releases/latest/download/update.json";
 /// Its signature.
 pub const SIGNATURE_URL: &str = "https://github.com/joostiphone/2Secret/releases/latest/download/update.json.sig";
+/// Its ML-DSA-65 signature.
+pub const ML_DSA_SIGNATURE_URL: &str =
+    "https://github.com/joostiphone/2Secret/releases/latest/download/update.json.mldsa.sig";
+/// Largest ML-DSA signature file the apps download (3309 bytes in base64).
+pub const MAX_ML_DSA_SIGNATURE_SIZE: u64 = 8 * 1024;
 /// All releases, for people who update by hand.
 pub const RELEASES_URL: &str = "https://github.com/joostiphone/2Secret/releases";
 /// Largest manifest and installer the apps download.
@@ -49,6 +58,7 @@ pub mod target {
 }
 
 const KEYS: &str = include_str!("update_keys.txt");
+const ML_DSA_KEYS: &str = include_str!("update_keys_mldsa.txt");
 
 /// The public keys whose signature the apps accept (more than one while the
 /// signing key is being changed).
@@ -58,6 +68,50 @@ pub fn public_keys() -> Vec<[u8; 32]> {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .filter_map(|l| unb64(l).ok()?.try_into().ok())
         .collect()
+}
+
+/// The ML-DSA-65 public keys whose signature the apps also require (1952
+/// bytes each). None means only the Ed25519 signature is checked.
+pub fn ml_dsa_public_keys() -> Vec<Vec<u8>> {
+    ML_DSA_KEYS
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| unb64(l).ok())
+        .filter(|k| EncodedVerifyingKey::<MlDsa65>::try_from(k.as_slice()).is_ok())
+        .collect()
+}
+
+/// The keys an update has to be signed with: one of the Ed25519 keys, and
+/// one of the ML-DSA keys if there are any.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Keys {
+    pub ed25519: Vec<[u8; 32]>,
+    pub ml_dsa: Vec<Vec<u8>>,
+}
+
+impl Keys {
+    /// The keys built into this version.
+    pub fn built_in() -> Self {
+        Keys { ed25519: public_keys(), ml_dsa: ml_dsa_public_keys() }
+    }
+}
+
+/// Whether `signature` (base64) is an ML-DSA-65 signature over `message`
+/// by one of `keys`: pure ML-DSA with an empty context, as OpenSSL 3.5 makes
+/// and checks them.
+pub fn ml_dsa_verify(message: &[u8], signature: &str, keys: &[Vec<u8>]) -> bool {
+    let Some(sig) = unb64(signature.trim())
+        .ok()
+        .and_then(|b| EncodedSignature::<MlDsa65>::try_from(b.as_slice()).ok())
+        .and_then(|e| ml_dsa::Signature::<MlDsa65>::decode(&e))
+    else {
+        return false;
+    };
+    keys.iter().any(|k| {
+        EncodedVerifyingKey::<MlDsa65>::try_from(k.as_slice())
+            .is_ok_and(|e| ml_dsa::VerifyingKey::<MlDsa65>::decode(&e).verify_with_context(message, b"", &sig))
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,27 +142,42 @@ pub struct Asset {
 pub struct Update {
     pub manifest: Manifest,
     pub json: Vec<u8>,
+    /// Ed25519, base64.
     pub signature: String,
+    /// ML-DSA-65, base64; there when the release has one.
+    pub ml_dsa_signature: Option<String>,
 }
 
 impl Update {
     /// Verify `json` with the built-in public keys.
-    pub fn verify(json: Vec<u8>, signature: &str) -> Result<Update> {
-        Self::verify_with(json, signature, &public_keys())
+    pub fn verify(json: Vec<u8>, signature: &str, ml_dsa_signature: Option<&str>) -> Result<Update> {
+        Self::verify_with(json, signature, ml_dsa_signature, &Keys::built_in())
     }
 
-    pub fn verify_with(json: Vec<u8>, signature: &str, keys: &[[u8; 32]]) -> Result<Update> {
+    pub fn verify_with(json: Vec<u8>, signature: &str, ml_dsa_signature: Option<&str>, keys: &Keys) -> Result<Update> {
         let not_signed = || Error::invalid("the update is not signed with 2Secret's key");
         let bytes: [u8; 64] = unb64(signature.trim()).ok().and_then(|b| b.try_into().ok()).ok_or_else(not_signed)?;
         let sig = Signature::from_bytes(&bytes);
-        let valid =
-            keys.iter().any(|k| VerifyingKey::from_bytes(k).is_ok_and(|key| key.verify_strict(&json, &sig).is_ok()));
+        let valid = keys
+            .ed25519
+            .iter()
+            .any(|k| VerifyingKey::from_bytes(k).is_ok_and(|key| key.verify_strict(&json, &sig).is_ok()));
         if !valid {
+            return Err(not_signed());
+        }
+        // Once the app has ML-DSA keys, a manifest without a valid ML-DSA
+        // signature is rejected: leaving it out must not get round it.
+        if !keys.ml_dsa.is_empty() && !ml_dsa_signature.is_some_and(|s| ml_dsa_verify(&json, s, &keys.ml_dsa)) {
             return Err(not_signed());
         }
         let manifest: Manifest = serde_json::from_slice(&json)?;
         manifest.check()?;
-        Ok(Update { manifest, json, signature: signature.trim().to_string() })
+        Ok(Update {
+            manifest,
+            json,
+            signature: signature.trim().to_string(),
+            ml_dsa_signature: ml_dsa_signature.map(|s| s.trim().to_string()),
+        })
     }
 }
 
@@ -218,6 +287,10 @@ mod tests {
         }
     }
 
+    fn ed25519_only(keys: &[[u8; 32]]) -> Keys {
+        Keys { ed25519: keys.to_vec(), ml_dsa: Vec::new() }
+    }
+
     fn sign(m: &Manifest, key: &SigningKey) -> (Vec<u8>, String) {
         let json = serde_json::to_vec_pretty(m).unwrap();
         let sig = crate::util::b64(&key.sign(&json).to_bytes());
@@ -228,15 +301,101 @@ mod tests {
     fn built_in_key_parses() {
         assert_eq!(public_keys().len(), 1);
         assert!(VerifyingKey::from_bytes(&public_keys()[0]).is_ok());
+        // Every listed ML-DSA key is one (none is skipped for being malformed).
+        let listed = ML_DSA_KEYS.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).count();
+        assert_eq!(ml_dsa_public_keys().len(), listed);
+    }
+
+    fn ml_dsa_key(seed: u8) -> ml_dsa::SigningKey<MlDsa65> {
+        ml_dsa::SigningKey::from_seed(&[seed; 32].into())
+    }
+
+    fn ml_dsa_public(seed: u8) -> Vec<u8> {
+        use ml_dsa::Keypair;
+        ml_dsa_key(seed).verifying_key().encode().to_vec()
+    }
+
+    fn ml_dsa_sign(json: &[u8], seed: u8) -> String {
+        use ml_dsa::Signer;
+        let signature: ml_dsa::Signature<MlDsa65> = ml_dsa_key(seed).sign(json);
+        crate::util::b64(signature.encode().as_slice())
+    }
+
+    #[test]
+    fn with_ml_dsa_keys_both_signatures_are_required() {
+        let k = key(1);
+        let keys = Keys { ed25519: vec![k.verifying_key().to_bytes()], ml_dsa: vec![ml_dsa_public(2)] };
+        let (json, sig) = sign(&manifest("1.3.0"), &k);
+        let pq = ml_dsa_sign(&json, 2);
+
+        let update = Update::verify_with(json.clone(), &sig, Some(&pq), &keys).unwrap();
+        assert_eq!(update.ml_dsa_signature.as_deref(), Some(pq.as_str()));
+        // Leaving the ML-DSA signature out, or one by another key, or over
+        // other bytes, is refused; so is a good ML-DSA signature with a bad
+        // Ed25519 one.
+        assert!(Update::verify_with(json.clone(), &sig, None, &keys).is_err());
+        assert!(Update::verify_with(json.clone(), &sig, Some(&ml_dsa_sign(&json, 3)), &keys).is_err());
+        assert!(Update::verify_with(json.clone(), &sig, Some(&ml_dsa_sign(b"other", 2)), &keys).is_err());
+        assert!(Update::verify_with(json.clone(), &sig, Some("not base64!"), &keys).is_err());
+        assert!(Update::verify_with(json.clone(), &sign(&manifest("1.3.0"), &key(9)).1, Some(&pq), &keys).is_err());
+        // A second ML-DSA key (while changing keys) is accepted too.
+        let two = Keys { ml_dsa: vec![ml_dsa_public(5), ml_dsa_public(2)], ..keys };
+        assert!(Update::verify_with(json, &sig, Some(&pq), &two).is_ok());
+    }
+
+    const SERVER_SCRIPT: &str = include_str!("../../../deploy/proxmox/install.sh");
+
+    /// The values of `NAME=(...)` in install.sh.
+    fn script_array(name: &str) -> Vec<String> {
+        let start = format!("{name}=(");
+        let line = SERVER_SCRIPT.lines().find(|l| l.starts_with(&start)).unwrap_or_else(|| panic!("no {name}"));
+        line[start.len()..].trim_end_matches(')').split_whitespace().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn the_server_update_script_trusts_the_same_keys() {
+        let ed25519: Vec<String> = public_keys().iter().map(|k| crate::util::b64(k)).collect();
+        assert_eq!(script_array("UPDATE_KEYS"), ed25519, "deploy/proxmox/install.sh UPDATE_KEYS");
+        let ml_dsa: Vec<String> = ml_dsa_public_keys().iter().map(|k| crate::util::b64(k)).collect();
+        assert_eq!(script_array("UPDATE_KEYS_MLDSA"), ml_dsa, "deploy/proxmox/install.sh UPDATE_KEYS_MLDSA");
+    }
+
+    #[test]
+    fn the_server_update_script_builds_valid_ml_dsa_public_keys() {
+        use ml_dsa::pkcs8::DecodePublicKey;
+        // The bytes install.sh (and docs/UPDATES.md) put before a raw key.
+        let line = SERVER_SCRIPT.lines().find(|l| l.contains(r"printf '\x30\x82\x07\xb2")).expect("the ML-DSA header");
+        let escaped = line.split('\'').nth(1).unwrap();
+        let header: Vec<u8> =
+            escaped.split(r"\x").filter(|h| !h.is_empty()).map(|h| u8::from_str_radix(h, 16).unwrap()).collect();
+        let raw = ml_dsa_public(2);
+        let der = [header.as_slice(), &raw].concat();
+        let parsed = ml_dsa::VerifyingKey::<MlDsa65>::from_public_key_der(&der).expect("a SubjectPublicKeyInfo");
+        assert_eq!(parsed.encode().as_slice(), raw.as_slice());
+    }
+
+    #[test]
+    fn the_server_update_script_test_signatures_are_valid() {
+        // deploy/proxmox/testdata: the same files the script is tested with.
+        const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/proxmox/testdata/");
+        let read = |name: &str| std::fs::read_to_string(format!("{DIR}{name}")).unwrap().trim().to_string();
+        let json = std::fs::read(format!("{DIR}update.json")).unwrap();
+        // Test keys only: from the seeds 0x01 (Ed25519) and 0x02 (ML-DSA).
+        assert_eq!(read("ed25519.pub"), crate::util::b64(&key(1).verifying_key().to_bytes()));
+        assert_eq!(read("mldsa.pub"), crate::util::b64(&ml_dsa_public(2)));
+        let sig = Signature::from_bytes(&unb64(&read("update.json.sig")).unwrap().try_into().unwrap());
+        assert!(key(1).verifying_key().verify_strict(&json, &sig).is_ok());
+        assert!(ml_dsa_verify(&json, &read("update.json.mldsa.sig"), &[ml_dsa_public(2)]));
+        assert!(!ml_dsa_verify(b"other", &read("update.json.mldsa.sig"), &[ml_dsa_public(2)]));
     }
 
     #[test]
     fn verifies_signed_manifests_only() {
         let k = key(1);
-        let keys = [k.verifying_key().to_bytes()];
+        let keys = ed25519_only(&[k.verifying_key().to_bytes()]);
         let m = manifest("1.3.0");
         let (json, sig) = sign(&m, &k);
-        let update = Update::verify_with(json.clone(), &sig, &keys).unwrap();
+        let update = Update::verify_with(json.clone(), &sig, None, &keys).unwrap();
         assert_eq!(update.manifest, m);
         assert!(update.manifest.is_newer_than("1.2.0"));
         let asset = update.manifest.file(target::WINDOWS_X64).unwrap();
@@ -249,23 +408,24 @@ mod tests {
         let mut tampered = json.clone();
         let at = tampered.iter().position(|&b| b == b'3').unwrap();
         tampered[at] = b'9';
-        assert!(Update::verify_with(tampered, &sig, &keys).is_err());
+        assert!(Update::verify_with(tampered, &sig, None, &keys).is_err());
         // Other keys, no key, garbage.
-        assert!(Update::verify_with(json.clone(), &sign(&m, &key(2)).1, &keys).is_err());
-        assert!(Update::verify_with(json.clone(), &sig, &[]).is_err());
-        assert!(Update::verify_with(json.clone(), "not base64!", &keys).is_err());
-        assert!(Update::verify_with(json.clone(), &crate::util::b64(&[0; 64]), &keys).is_err());
+        assert!(Update::verify_with(json.clone(), &sign(&m, &key(2)).1, None, &keys).is_err());
+        assert!(Update::verify_with(json.clone(), &sig, None, &Keys::default()).is_err());
+        assert!(Update::verify_with(json.clone(), "not base64!", None, &keys).is_err());
+        assert!(Update::verify_with(json.clone(), &crate::util::b64(&[0; 64]), None, &keys).is_err());
         // A second key (while changing keys) is accepted too.
-        assert!(Update::verify_with(json, &sig, &[key(2).verifying_key().to_bytes(), keys[0]]).is_ok());
+        let two = ed25519_only(&[key(2).verifying_key().to_bytes(), keys.ed25519[0]]);
+        assert!(Update::verify_with(json, &sig, None, &two).is_ok());
     }
 
     #[test]
     fn signed_files_must_come_from_the_release() {
         let k = key(1);
-        let keys = [k.verifying_key().to_bytes()];
+        let keys = ed25519_only(&[k.verifying_key().to_bytes()]);
         let reject = |m: Manifest| {
             let (json, sig) = sign(&m, &k);
-            assert!(Update::verify_with(json, &sig, &keys).is_err(), "{m:?}");
+            assert!(Update::verify_with(json, &sig, None, &keys).is_err(), "{m:?}");
         };
         let edit = |f: &dyn Fn(&mut Asset)| {
             let mut m = manifest("1.3.0");

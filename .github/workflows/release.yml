@@ -359,9 +359,14 @@ jobs:
           if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ]; then
             echo "::error::$TAG is already published; release a new version instead"; exit 1
           fi
+      # The ML-DSA signature is made and checked with the apps' own code.
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
       - name: Checksums, update manifest and release notes
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_KEY_MLDSA: ${{ secrets.UPDATE_SIGNING_KEY_MLDSA }}
         run: |
           cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS && cd ..
           # The apps only update to a release with a valid update.json.sig
