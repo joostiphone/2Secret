@@ -1,0 +1,2 @@
+# Test signatures over exact bytes: never convert their line endings (Windows).
+deploy/proxmox/testdata/** -text
