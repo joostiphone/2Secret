@@ -91,7 +91,7 @@ struct Version {
 }
 
 fn http() -> reqwest::Client {
-    reqwest::Client::builder().timeout(TIMEOUT).build().unwrap_or_default()
+    twosecret_client::http::builder().timeout(TIMEOUT).build().unwrap_or_default()
 }
 
 /// `Chrome/130.0.6723.58` → `chrome`; `HeadlessChrome/…` → `chrome`;

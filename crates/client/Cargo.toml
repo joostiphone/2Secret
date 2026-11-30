@@ -17,6 +17,10 @@ reqwest.workspace = true
 
 # Website icons too large to keep are scaled down (apps only).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# HTTPS with post-quantum key exchange (see src/http.rs); the browser does
+# its own TLS for the web vault.
+rustls.workspace = true
+webpki-roots.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp"] }
 # Waiting for file access done on its own thread (vaults in storage folders).
 tokio = { version = "1", default-features = false, features = ["sync"] }
@@ -27,6 +31,8 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tokio.workspace = true
+# A certificate for the TLS handshake tests (src/http.rs).
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # A small WebDAV server for the tests of vaults on WebDAV servers.
 axum = "0.8"
 ed25519-dalek = "2"

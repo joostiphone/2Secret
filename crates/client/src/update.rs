@@ -11,7 +11,7 @@ use twosecret_core::update::{
 use crate::{Error, Result};
 
 fn http() -> reqwest::Client {
-    reqwest::Client::builder()
+    crate::http::builder()
         .user_agent(concat!("2Secret/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))
         // Installers are large: limit the time without data, not the total.

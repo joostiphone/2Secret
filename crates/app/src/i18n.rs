@@ -368,6 +368,9 @@ static TABLE: &[Entry] = &[
     ("edit.attach_hint", "Files up to 5 MB are encrypted and stored with the item.", "Bestanden tot 5 MB worden versleuteld en bij het item opgeslagen."),
     ("edit.err_title", "Give the item a title.", "Geef het item een titel."),
     ("edit.generate_ssh", "Generate Ed25519 key", "Ed25519-sleutel genereren"),
+    ("ssh.rsa_tip", "This is an RSA key. Ed25519 keys are smaller and faster, and a new way to factor large numbers, which would break RSA, does not affect them. Make an Ed25519 key, put its public key on your servers in place of this one, and delete this item once nothing uses it anymore.", "Dit is een RSA-sleutel. Ed25519-sleutels zijn kleiner en sneller, en een nieuwe manier om grote getallen te ontbinden, die RSA zou breken, raakt ze niet. Maak een Ed25519-sleutel, zet de publieke sleutel op je servers in plaats van deze, en verwijder dit item zodra niets het meer gebruikt."),
+    ("ssh.make_ed25519", "Make an Ed25519 key", "Ed25519-sleutel maken"),
+    ("ssh.made_ed25519", "Ed25519 key made: put its public key on your servers", "Ed25519-sleutel gemaakt: zet de publieke sleutel op je servers"),
 
     // Fields
     ("field.username", "username", "gebruikersnaam"),

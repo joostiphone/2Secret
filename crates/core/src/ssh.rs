@@ -42,9 +42,93 @@ pub fn fill_item(item: &mut Item, comment: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether an SSH Key item holds an RSA key, judged by its public key, key
+/// type or private key. Ed25519 keys are smaller and faster, and a new way to
+/// factor large numbers, which would break RSA, would not affect them.
+pub fn is_rsa(item: &Item) -> bool {
+    if item.category != Category::SshKey {
+        return false;
+    }
+    let public = item.value("public_key").unwrap_or_default().trim_start();
+    let key_type = item.value("key_type").unwrap_or_default().to_ascii_lowercase();
+    let private = item.value("private_key").unwrap_or_default();
+    public.starts_with("ssh-rsa ")
+        || key_type.contains("rsa")
+        || private.contains("BEGIN RSA PRIVATE KEY")
+        || (private.contains("BEGIN OPENSSH PRIVATE KEY")
+            && PrivateKey::from_openssh(private.trim()).is_ok_and(|k| matches!(k.algorithm(), Algorithm::Rsa { .. })))
+}
+
+/// A new SSH Key item with an Ed25519 key to take the place of `old` (which
+/// stays, until nothing uses it anymore): the same title with "(Ed25519)",
+/// websites and tags, and the comment of the old public key.
+pub fn ed25519_successor(old: &Item) -> Result<Item> {
+    let title = old.title.trim();
+    let mut item = Item::new(Category::SshKey, &format!("{title} (Ed25519)"));
+    item.urls = old.urls.clone();
+    item.tags = old.tags.clone();
+    // "ssh-rsa AAAA… comment": the comment says whose key it is.
+    let public = old.value("public_key").unwrap_or_default();
+    let comment = public.split_whitespace().skip(2).collect::<Vec<_>>().join(" ");
+    let comment = if !comment.is_empty() {
+        comment
+    } else if !title.is_empty() {
+        title.to_string()
+    } else {
+        "2secret".to_string()
+    };
+    fill_item(&mut item, &comment)?;
+    Ok(item)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ssh_item(field: &str, value: &str) -> Item {
+        let mut item = Item::new(Category::SshKey, "Old server");
+        item.set_value(field, value);
+        item
+    }
+
+    #[test]
+    fn recognises_rsa_keys() {
+        assert!(is_rsa(&ssh_item("public_key", "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ old@server")));
+        assert!(is_rsa(&ssh_item("key_type", "RSA")));
+        assert!(is_rsa(&ssh_item(
+            "private_key",
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIEow…\n-----END RSA PRIVATE KEY-----"
+        )));
+        let mut ed = Item::new(Category::SshKey, "New");
+        fill_item(&mut ed, "x").unwrap();
+        assert!(!is_rsa(&ed));
+        assert!(!is_rsa(&Item::new(Category::SshKey, "Empty")));
+        let mut login = Item::new(Category::Login, "Site");
+        login.set_value("key_type", "rsa");
+        assert!(!is_rsa(&login));
+    }
+
+    #[cfg(feature = "ssh-agent")]
+    #[test]
+    fn recognises_an_openssh_rsa_private_key_alone() {
+        let key = PrivateKey::random(&mut OsRng, Algorithm::Rsa { hash: None }).unwrap();
+        let pem = key.to_openssh(LineEnding::LF).unwrap();
+        assert!(is_rsa(&ssh_item("private_key", &pem)));
+    }
+
+    #[test]
+    fn an_ed25519_successor_keeps_websites_tags_and_comment() {
+        let mut old = ssh_item("public_key", "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ deploy@build server");
+        old.urls = vec!["https://git.example.com".into()];
+        old.tags = vec!["work".into()];
+        let new = ed25519_successor(&old).unwrap();
+        assert_eq!(new.title, "Old server (Ed25519)");
+        assert_eq!((new.urls.clone(), new.tags.clone()), (old.urls.clone(), old.tags.clone()));
+        assert!(new.value("public_key").unwrap().starts_with("ssh-ed25519 "));
+        assert!(new.value("public_key").unwrap().ends_with(" deploy@build server"));
+        assert!(!is_rsa(&new));
+        assert_ne!(new.id, old.id);
+    }
 
     #[test]
     fn generates_openssh_keys() {
