@@ -3,7 +3,10 @@
 
 use std::time::Duration;
 
-use twosecret_core::update::{Asset, Update, MANIFEST_URL, MAX_MANIFEST_SIZE, SIGNATURE_URL};
+use twosecret_core::update::{
+    Asset, Keys, Update, MANIFEST_URL, MAX_MANIFEST_SIZE, MAX_ML_DSA_SIGNATURE_SIZE, ML_DSA_SIGNATURE_URL,
+    SIGNATURE_URL,
+};
 
 use crate::{Error, Result};
 
@@ -21,15 +24,27 @@ fn http() -> reqwest::Client {
 /// The newest release, verified with the built-in keys. `None` when it has
 /// no update manifest.
 pub async fn latest() -> Result<Option<Update>> {
-    latest_from(MANIFEST_URL, SIGNATURE_URL, &twosecret_core::update::public_keys()).await
+    latest_from(MANIFEST_URL, SIGNATURE_URL, ML_DSA_SIGNATURE_URL, &Keys::built_in()).await
 }
 
-pub async fn latest_from(manifest_url: &str, signature_url: &str, keys: &[[u8; 32]]) -> Result<Option<Update>> {
+pub async fn latest_from(
+    manifest_url: &str,
+    signature_url: &str,
+    ml_dsa_signature_url: &str,
+    keys: &Keys,
+) -> Result<Option<Update>> {
     let http = http();
     let Some(json) = get(&http, manifest_url, MAX_MANIFEST_SIZE).await? else { return Ok(None) };
     let signature =
         get(&http, signature_url, 1024).await?.ok_or_else(|| Error::Protocol("the update has no signature".into()))?;
-    Ok(Some(Update::verify_with(json, &String::from_utf8_lossy(&signature), keys)?))
+    // Only fetched when this version checks it (verify_with then refuses a
+    // release without one).
+    let ml_dsa = match keys.ml_dsa.is_empty() {
+        true => None,
+        false => get(&http, ml_dsa_signature_url, MAX_ML_DSA_SIGNATURE_SIZE).await?,
+    };
+    let ml_dsa = ml_dsa.map(|s| String::from_utf8_lossy(&s).into_owned());
+    Ok(Some(Update::verify_with(json, &String::from_utf8_lossy(&signature), ml_dsa.as_deref(), keys)?))
 }
 
 /// Download an installer from a verified manifest and check it.
@@ -141,15 +156,17 @@ mod tests {
         ]));
         let url = |p: &str| format!("{base}{p}");
 
-        let update = latest_from(&url("/update.json"), &url("/update.json.sig"), &[key]).await.unwrap().unwrap();
+        let keys = Keys { ed25519: vec![key], ml_dsa: Vec::new() };
+        let none = url("/nothing.mldsa.sig");
+        let update = latest_from(&url("/update.json"), &url("/update.json.sig"), &none, &keys).await.unwrap().unwrap();
         assert_eq!(update.json, json);
         assert!(update.manifest.is_newer_than(env!("CARGO_PKG_VERSION")));
 
         // Wrong signature, no signature, no manifest, oversized manifest.
-        assert!(latest_from(&url("/update.json"), &url("/forged.sig"), &[key]).await.is_err());
-        assert!(latest_from(&url("/update.json"), &url("/nothing.sig"), &[key]).await.is_err());
-        assert!(latest_from(&url("/nothing.json"), &url("/update.json.sig"), &[key]).await.unwrap().is_none());
-        assert!(latest_from(&url("/big.json"), &url("/update.json.sig"), &[key]).await.is_err());
+        assert!(latest_from(&url("/update.json"), &url("/forged.sig"), &none, &keys).await.is_err());
+        assert!(latest_from(&url("/update.json"), &url("/nothing.sig"), &none, &keys).await.is_err());
+        assert!(latest_from(&url("/nothing.json"), &url("/update.json.sig"), &none, &keys).await.unwrap().is_none());
+        assert!(latest_from(&url("/big.json"), &url("/update.json.sig"), &none, &keys).await.is_err());
 
         // The download must match the signed size and hash.
         let mut asset = update.manifest.file(target::LINUX_X64_APPIMAGE).unwrap().clone();
@@ -163,5 +180,35 @@ mod tests {
         assert!(download(&short).await.is_err());
         asset.url = url("/gone");
         assert!(download(&asset).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn requires_the_ml_dsa_signature_once_keys_are_built_in() {
+        use ml_dsa::{Keypair, MlDsa65, Signer};
+        let (json, sig, key) = signed("9.0.0", b"new version", 3);
+        let pq_key = ml_dsa::SigningKey::<MlDsa65>::from_seed(&[5; 32].into());
+        let pq_sig: ml_dsa::Signature<MlDsa65> = pq_key.sign(&json);
+        let base = serve(HashMap::from([
+            ("/update.json", json),
+            ("/update.json.sig", sig),
+            ("/update.json.mldsa.sig", twosecret_core::util::b64(pq_sig.encode().as_slice()).into_bytes()),
+        ]));
+        let url = |p: &str| format!("{base}{p}");
+        let keys = Keys { ed25519: vec![key], ml_dsa: vec![pq_key.verifying_key().encode().to_vec()] };
+
+        let update = latest_from(&url("/update.json"), &url("/update.json.sig"), &url("/update.json.mldsa.sig"), &keys)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(update.ml_dsa_signature.is_some());
+        // A release without one, or with one by another key, is refused.
+        let missing = latest_from(&url("/update.json"), &url("/update.json.sig"), &url("/none.sig"), &keys).await;
+        assert!(missing.is_err());
+        let other = ml_dsa::SigningKey::<MlDsa65>::from_seed(&[6; 32].into()).verifying_key().encode().to_vec();
+        let wrong_key = Keys { ml_dsa: vec![other], ..keys };
+        let refused =
+            latest_from(&url("/update.json"), &url("/update.json.sig"), &url("/update.json.mldsa.sig"), &wrong_key)
+                .await;
+        assert!(refused.is_err());
     }
 }

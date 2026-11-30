@@ -35,6 +35,20 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
+  server-script:
+    name: Server update script (Debian 13)
+    runs-on: ubuntu-latest
+    # Debian 13's OpenSSL 3.5 checks ML-DSA, as on a server set up with
+    # deploy/proxmox/install.sh.
+    container: debian:trixie-slim
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: apt-get update && apt-get install -y --no-install-recommends openssl
+      - name: Signatures checked by install.sh (Ed25519 and ML-DSA)
+        run: deploy/proxmox/test-verify-signature.sh
+
   advisories:
     name: Security advisories
     runs-on: ubuntu-latest

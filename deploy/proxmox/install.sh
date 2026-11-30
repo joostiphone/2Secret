@@ -34,6 +34,9 @@ set -euo pipefail
 REPO=joostiphone/2Secret
 # Public keys that sign update.json (crates/core/src/update_keys.txt).
 UPDATE_KEYS=(szLMLOdfhjWs5oMdLfeXR23tZEpjEjn1D+lJFRDBWFY=)
+# ML-DSA-65 public keys whose signature (update.json.mldsa.sig) is required
+# too (crates/core/src/update_keys_mldsa.txt). None: Ed25519 only.
+UPDATE_KEYS_MLDSA=()
 
 BIN=/usr/local/bin/2secret-server
 WEB=/usr/local/share/2secret/web
@@ -89,22 +92,52 @@ fi
 
 download() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1"; }
 
-# update.json must be signed with one of UPDATE_KEYS (Ed25519).
+# update.json must be signed with one of UPDATE_KEYS (Ed25519) and, when
+# UPDATE_KEYS_MLDSA lists keys, with one of those (ML-DSA-65) as well: the
+# signature in $3. OpenSSL checks ML-DSA from version 3.5 (Debian 13); an
+# older OpenSSL checks Ed25519 only, with a warning.
 verify_signature() {
-  local json="$1" sig="$2" tmp key
+  local json="$1" sig="$2" mldsa_sig="${3:-}" tmp key valid=""
   tmp="$(mktemp -d)"
-  base64 -d < "$sig" > "$tmp/signature" || die "update.json.sig is not base64"
-  for key in "${UPDATE_KEYS[@]}"; do
-    # Raw 32-byte key → DER SubjectPublicKeyInfo.
-    { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; printf '%s' "$key" | base64 -d; } > "$tmp/key.der"
-    if openssl pkeyutl -verify -pubin -keyform DER -inkey "$tmp/key.der" -rawin \
-      -in "$json" -sigfile "$tmp/signature" > /dev/null 2>&1; then
-      rm -rf "$tmp"
-      return 0
+  if base64 -d < "$sig" > "$tmp/signature" 2> /dev/null; then
+    for key in "${UPDATE_KEYS[@]}"; do
+      # Raw 32-byte key → DER SubjectPublicKeyInfo.
+      { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; printf '%s' "$key" | base64 -d; } > "$tmp/key.der"
+      if openssl pkeyutl -verify -pubin -keyform DER -inkey "$tmp/key.der" -rawin \
+        -in "$json" -sigfile "$tmp/signature" > /dev/null 2>&1; then
+        valid=1
+        break
+      fi
+    done
+  fi
+  if [ -z "$valid" ]; then
+    rm -rf "$tmp"
+    die "update.json is not signed with 2Secret's key: not installing"
+  fi
+  if [ "${#UPDATE_KEYS_MLDSA[@]}" -gt 0 ]; then
+    if ! openssl list -signature-algorithms 2> /dev/null | grep -qi 'ML-DSA-65'; then
+      echo "warning: $(openssl version) cannot check ML-DSA signatures (OpenSSL 3.5 can, as in Debian 13): checked the Ed25519 signature only" >&2
+    else
+      valid=""
+      if [ -n "$mldsa_sig" ] && [ -s "$mldsa_sig" ] && base64 -d < "$mldsa_sig" > "$tmp/mldsa" 2> /dev/null; then
+        for key in "${UPDATE_KEYS_MLDSA[@]}"; do
+          # Raw 1952-byte key → DER SubjectPublicKeyInfo (OID 2.16.840.1.101.3.4.3.18).
+          { printf '\x30\x82\x07\xb2\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x03\x12\x03\x82\x07\xa1\x00'
+            printf '%s' "$key" | base64 -d; } > "$tmp/mldsa.der"
+          if openssl pkeyutl -verify -pubin -keyform DER -inkey "$tmp/mldsa.der" -rawin \
+            -in "$json" -sigfile "$tmp/mldsa" > /dev/null 2>&1; then
+            valid=1
+            break
+          fi
+        done
+      fi
+      if [ -z "$valid" ]; then
+        rm -rf "$tmp"
+        die "update.json has no valid ML-DSA signature from 2Secret (update.json.mldsa.sig): not installing"
+      fi
     fi
-  done
+  fi
   rm -rf "$tmp"
-  die "update.json is not signed with 2Secret's key: not installing"
 }
 
 # Download the server and web vault of a release into $1 and check them
@@ -118,7 +151,9 @@ fetch_release() {
   fi
   download "$base/update.json" "$dir/update.json"
   download "$base/update.json.sig" "$dir/update.json.sig"
-  verify_signature "$dir/update.json" "$dir/update.json.sig"
+  # Releases before the ML-DSA key have none; verify_signature decides.
+  download "$base/update.json.mldsa.sig" "$dir/update.json.mldsa.sig" 2> /dev/null || rm -f "$dir/update.json.mldsa.sig"
+  verify_signature "$dir/update.json" "$dir/update.json.sig" "$dir/update.json.mldsa.sig"
   release_version="$(jq -er .version "$dir/update.json")"
   [[ "$release_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected version $release_version"
   prefix="https://github.com/$REPO/releases/download/v$release_version/"
