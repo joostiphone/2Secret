@@ -1,0 +1,7 @@
+[env]
+# The oldest iOS the app supports (deploymentTarget in ios/project.yml), for
+# Rust and for the C code that crates build (aws-lc-sys, under rustls) alike.
+# Unset, Rust links for iOS 10 while the C compiler builds for the SDK's own
+# version, and the iOS build does not link (___chkstk_darwin). Xcode sets its
+# own value, which this does not override.
+IPHONEOS_DEPLOYMENT_TARGET = "17.0"

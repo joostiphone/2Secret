@@ -28,7 +28,7 @@ fn http() -> &'static reqwest::Client {
     HTTP.get_or_init(|| {
         let mut headers = HeaderMap::new();
         headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("en-US,en;q=0.9"));
-        reqwest::Client::builder()
+        crate::http::builder()
             // Many websites turn away requests that do not look like a
             // browser's: 2Secret asks for the icon as the browser would.
             .user_agent(concat!(

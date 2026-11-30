@@ -761,10 +761,17 @@ the apps warn about this.
   without proof (see *Revocation and key rotation*).
 - Metadata listed above (counts, size classes, timestamps, sharing graph,
   e-mail addresses) is visible to the server operator.
-- Login uses TLS from the operating system or browser; whether that
-  connection is quantum-resistant depends on the TLS stack and the reverse
-  proxy in front of the server. The data inside it is end-to-end encrypted
-  with 256-bit symmetric keys and the hybrid scheme above either way.
+- The apps, the command line and the agent connect with rustls on aws-lc-rs,
+  which offers the post-quantum key exchange X25519MLKEM768 (ML-KEM-768 with
+  X25519, as browsers do) first and falls back to X25519 or P-256 for
+  servers without it; `sync.2secret.app`, behind Cloudflare, supports it.
+  Whether a self-hosted server does depends on the reverse proxy in front of
+  it. The web vault and the browser extension use the browser's TLS. Either
+  way, the data inside the connection is end-to-end encrypted with 256-bit
+  symmetric keys and the hybrid scheme above. A quantum-resistant key
+  exchange keeps recorded traffic (the login's authentication key, the
+  metadata) from being decrypted later; the certificates that identify the
+  server are still classic, as on the whole web.
 - Whoever runs a server, including the 2Secret server `sync.2secret.app`
   (and Cloudflare, which it is reached through), sees the metadata above and
   IP addresses, never vault contents. Encrypted backups (*Settings → Backup
