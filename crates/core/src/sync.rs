@@ -951,6 +951,29 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_key_is_not_sealed_to_x25519_alone() {
+        let (mut a, _) = new_session();
+        let (old, _) = new_session();
+        let mut server = FakeServer::default();
+        let v = a.default_vault_id().unwrap();
+        server.full_sync(&mut a);
+        // An account from 2Secret 1.0 that never published an ML-KEM key.
+        let old_member = MemberDto {
+            account_id: old.account().id.clone(),
+            email: "old@example.com".into(),
+            name: "Old".into(),
+            role: Role::Editor,
+            public_key: old.public_key().to_b64(),
+            pq_public_key: None,
+        };
+        let err = a.rotate_vault_key_request(&v, &[me(&a), old_member]).unwrap_err();
+        assert!(matches!(&err, crate::Error::NeedsUpdate(who) if who == "old@example.com"), "{err}");
+        // Nor are emergency keys.
+        let keys = crate::crypto::AccountPublicKeys { x25519: old.public_key(), ml_kem: None };
+        assert!(matches!(a.emergency_keys_for(&keys, &[]), Err(crate::Error::NeedsUpdate(_))));
+    }
+
+    #[test]
     fn replaced_vault_keys_reach_other_devices_without_losing_edits() {
         let (mut a, _) = new_session();
         let mut server = FakeServer::default();

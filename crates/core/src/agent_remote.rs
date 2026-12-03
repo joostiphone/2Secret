@@ -14,27 +14,32 @@
 //!    a hash of the account's public keys, so the agent can check the keys
 //!    the server gives it.
 //! 2. **Agent keys** ([`RemoteKeys`]): X25519 and ML-KEM-768 to receive
-//!    sealed envelopes, Ed25519 to sign; all three from one 32-byte root the
-//!    agent keeps. [`RemotePublicKeys`] is what the server and the app see;
-//!    the agent id is the fingerprint of the Ed25519 key, like a local
-//!    agent's.
+//!    sealed envelopes, Ed25519 and ML-DSA-65 to sign; all four from one
+//!    32-byte root the agent keeps. [`RemotePublicKeys`] is what the server
+//!    sees (the first three); the agent id is the fingerprint of the Ed25519
+//!    key, like a local agent's. The ML-DSA-65 key only travels inside the
+//!    sealed proof and the encrypted record, so the server never needs it.
 //! 3. **Proof** ([`seal_proof`], [`open_proof`]): the agent seals the secret
 //!    and its public keys to the account. The app that made the code opens
 //!    it, compares the secret and the keys, and only then confirms the agent
 //!    by storing an encrypted [`AgentRecordData`] on the server, which every
 //!    device of the account can open and check against the listed keys.
+//!    [`PinnedKeys`] are the keys a record pins.
 //! 4. **Requests** ([`seal_request`], [`open_request`]): a method and its
-//!    parameters, signed by the agent and sealed to the account, with a
-//!    fresh reply key inside. The app verifies the signature against the
-//!    pinned key from the record, so not even the server can forge a
-//!    request.
+//!    parameters, signed by the agent with Ed25519 and with ML-DSA-65 and
+//!    sealed to the account, with a fresh reply key inside. The app verifies
+//!    both signatures against the keys pinned in the record, so not even the
+//!    server can forge a request, also not by breaking one of the two
+//!    signature schemes. An agent whose record pins no ML-DSA-65 key (paired
+//!    before agents signed with it) is refused and has to pair again.
 //! 5. **Answers** ([`seal_answer`], [`open_answer`]): encrypted with the
 //!    reply key from the request, which only the agent and whoever opened
 //!    the request know, so the server cannot forge an answer either.
 //! 6. **HTTP signature** ([`HttpSignature`]): the server lets an agent post
-//!    and fetch only with a signed header over the method, the path, the
-//!    body and a fresh time and nonce. It is for routing and limits; the
-//!    security of the content rests on the envelopes.
+//!    and fetch only with a signed header (Ed25519 only) over the method, the
+//!    path, the body and a fresh time and nonce. It is for the server's
+//!    routing and limits; the security of the content rests on the envelopes
+//!    and the two signatures inside a request.
 //!
 //! The server sees agent ids, public keys, sizes and times. Never a method,
 //! an item, a field or a value.
@@ -42,6 +47,7 @@
 use std::fmt;
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ml_dsa::{EncodedVerifyingKey, Keypair as _, MlDsa65};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -69,6 +75,10 @@ pub const MAX_WAIT_SECONDS: u32 = 25;
 pub const HTTP_HEADER: &str = "x-2secret-agent";
 /// Largest sealed request or answer the server relays.
 pub const MAX_ENVELOPE_BYTES: usize = 256 * 1024;
+/// An ML-DSA-65 public key (FIPS 204).
+pub const ML_DSA_PUBLIC_KEY_LEN: usize = 1952;
+/// An ML-DSA-65 signature (FIPS 204).
+pub const ML_DSA_SIGNATURE_LEN: usize = 3309;
 
 const URI_SCHEME: &str = "2secret-agent:";
 const URI_VERSION: &str = "v1";
@@ -86,8 +96,17 @@ const INFO_KEY_HASH: &[u8] = b"2secret/v1/agent-pair/keys";
 const INFO_X25519: &[u8] = b"2secret/v1/agent/x25519";
 const INFO_ML_KEM: &[u8] = b"2secret/v1/agent/ml-kem";
 const INFO_ED25519: &[u8] = b"2secret/v1/agent/ed25519";
+const INFO_ML_DSA: &[u8] = b"2secret/v1/agent/ml-dsa-65";
 const REQUEST_CONTEXT: &[u8] = b"2secret/v1/agent-request";
+/// The start of a request's plaintext that carries both signatures. A
+/// request from before agents signed with ML-DSA-65 starts with its Ed25519
+/// signature instead, so the two layouts cannot be taken for each other.
+const REQUEST_MARKER: &[u8] = b"2secret/v1/agent-request/ed25519+ml-dsa-65\n";
+const ED25519_SIGNATURE_LEN: usize = 64;
 const HTTP_CONTEXT: &[u8] = b"2secret/v1/agent-http";
+/// What an agent paired before agents signed with ML-DSA-65 is told.
+const PAIR_AGAIN: &str = "this agent was paired before 2Secret required a post-quantum (ML-DSA-65) signature on every \
+                          request of an agent elsewhere; pair it again";
 
 fn invalid(message: &str) -> Error {
     Error::invalid(message)
@@ -303,7 +322,9 @@ fn code_decode(chars: &str, len: usize) -> Option<Vec<u8>> {
 // Agent keys
 // ---------------------------------------------------------------------------
 
-/// The agent's three public keys as they travel (base64).
+/// The agent's public keys as the server knows them (base64): the three it
+/// stores and lists. The ML-DSA-65 key is not among them (see
+/// [`PinnedKeys`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemotePublicKeys {
     pub x25519: String,
@@ -337,23 +358,11 @@ impl RemotePublicKeys {
     pub fn agent_id(&self) -> Result<String> {
         Ok(self.verify()?.agent_id())
     }
-
-    /// A fingerprint over all three keys, shown to the person on both sides.
-    pub fn fingerprint(&self) -> Result<String> {
-        Ok(self.verify()?.fingerprint())
-    }
 }
 
 impl VerifiedKeys {
     pub fn agent_id(&self) -> String {
         agent_id(self.ed25519.as_bytes())
-    }
-
-    pub fn fingerprint(&self) -> String {
-        let mut all = self.x25519.as_bytes().to_vec();
-        all.extend_from_slice(self.ml_kem.as_bytes());
-        all.extend_from_slice(self.ed25519.as_bytes());
-        fingerprint_of(&sha256(&all))
     }
 
     pub fn to_remote(&self) -> RemotePublicKeys {
@@ -365,12 +374,91 @@ impl VerifiedKeys {
     }
 }
 
+/// An agent's ML-DSA-65 public key (FIPS 204, [`ML_DSA_PUBLIC_KEY_LEN`]
+/// bytes), checked for its length.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MlDsaPublicKey(Vec<u8>);
+
+impl fmt::Debug for MlDsaPublicKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "MlDsaPublicKey({})", fingerprint_of(&sha256(&self.0)))
+    }
+}
+
+impl MlDsaPublicKey {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        if EncodedVerifyingKey::<MlDsa65>::try_from(bytes).is_err() {
+            return Err(invalid("the agent's ML-DSA key is not an ML-DSA-65 public key"));
+        }
+        Ok(Self(bytes.to_vec()))
+    }
+
+    pub fn from_b64(text: &str) -> Result<Self> {
+        Self::from_bytes(&unb64(text).map_err(|_| invalid("the agent's ML-DSA key is not an ML-DSA-65 public key"))?)
+    }
+
+    pub fn to_b64(&self) -> String {
+        b64(&self.0)
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Whether `signature` is an ML-DSA-65 signature over `message` by this
+    /// key: pure ML-DSA with an empty context, as for updates.
+    pub fn verify(&self, message: &[u8], signature: &[u8]) -> bool {
+        let Ok(key) = EncodedVerifyingKey::<MlDsa65>::try_from(self.0.as_slice()) else { return false };
+        let Ok(signature) = ml_dsa::Signature::<MlDsa65>::try_from(signature) else { return false };
+        ml_dsa::VerifyingKey::<MlDsa65>::decode(&key).verify_with_context(message, b"", &signature)
+    }
+}
+
+/// The keys the owner's devices pinned for a confirmed agent: its three
+/// keys as the server lists them, and its ML-DSA-65 key, which only the
+/// sealed proof and the encrypted record carry. A record from before agents
+/// signed with ML-DSA-65 pins none: such an agent is refused every request
+/// ([`open_request`]) and has to pair again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinnedKeys {
+    pub keys: VerifiedKeys,
+    pub ml_dsa: Option<MlDsaPublicKey>,
+}
+
+impl PinnedKeys {
+    pub fn agent_id(&self) -> String {
+        self.keys.agent_id()
+    }
+
+    /// Paired before agents signed with ML-DSA-65: every request of this
+    /// agent is refused until it pairs again.
+    pub fn must_pair_again(&self) -> bool {
+        self.ml_dsa.is_none()
+    }
+
+    /// The fingerprint shown to the person on both sides, over all the
+    /// agent's public keys: `SHA-256(x25519 ‖ ml_kem ‖ ed25519 ‖ ml_dsa)`.
+    /// For an agent paired before, which has no ML-DSA key, over the first
+    /// three (what was shown when it was confirmed).
+    pub fn fingerprint(&self) -> String {
+        let mut all = self.keys.x25519.as_bytes().to_vec();
+        all.extend_from_slice(self.keys.ml_kem.as_bytes());
+        all.extend_from_slice(self.keys.ed25519.as_bytes());
+        if let Some(ml_dsa) = &self.ml_dsa {
+            all.extend_from_slice(ml_dsa.as_bytes());
+        }
+        fingerprint_of(&sha256(&all))
+    }
+}
+
 /// The agent's private keys, all derived from one root the agent stores.
 pub struct RemoteKeys {
     root: Zeroizing<[u8; 32]>,
     x25519: PrivateKey,
     pq: PqPrivateKey,
     signing: SigningKey,
+    /// ML-DSA-65, made from a 32-byte seed (FIPS 204 ξ).
+    ml_dsa: ml_dsa::SigningKey<MlDsa65>,
 }
 
 impl fmt::Debug for RemoteKeys {
@@ -390,7 +478,10 @@ impl RemoteKeys {
         let x25519 = PrivateKey::from_bytes(*hkdf32(&*root, None, INFO_X25519).as_bytes());
         let pq = PqPrivateKey::derive(&hkdf32(&*root, None, INFO_ML_KEM));
         let signing = SigningKey::from_bytes(hkdf32(&*root, None, INFO_ED25519).as_bytes());
-        Self { root, x25519, pq, signing }
+        let mut xi = ml_dsa::Seed::from(*hkdf32(&*root, None, INFO_ML_DSA).as_bytes());
+        let ml_dsa = ml_dsa::SigningKey::from_seed(&xi);
+        xi.zeroize();
+        Self { root, x25519, pq, signing, ml_dsa }
     }
 
     /// What the agent stores (and nothing else).
@@ -398,6 +489,7 @@ impl RemoteKeys {
         &self.root
     }
 
+    /// The three keys the server knows.
     pub fn verified(&self) -> VerifiedKeys {
         VerifiedKeys {
             x25519: self.x25519.public_key(),
@@ -406,20 +498,36 @@ impl RemoteKeys {
         }
     }
 
+    /// All four public keys, as the owner's devices pin them.
+    pub fn pinned(&self) -> PinnedKeys {
+        PinnedKeys { keys: self.verified(), ml_dsa: Some(self.ml_dsa_public()) }
+    }
+
     pub fn public(&self) -> RemotePublicKeys {
         self.verified().to_remote()
+    }
+
+    pub fn ml_dsa_public(&self) -> MlDsaPublicKey {
+        MlDsaPublicKey(self.ml_dsa.verifying_key().encode().to_vec())
     }
 
     pub fn agent_id(&self) -> String {
         agent_id(self.signing.verifying_key().as_bytes())
     }
 
+    /// The fingerprint over all four public keys ([`PinnedKeys::fingerprint`]).
     pub fn fingerprint(&self) -> String {
-        self.verified().fingerprint()
+        self.pinned().fingerprint()
     }
 
     fn sign(&self, message: &[u8]) -> Signature {
         self.signing.sign(message)
+    }
+
+    /// ML-DSA-65 over `message`, pure with an empty context; the
+    /// deterministic variant of FIPS 204, as for updates.
+    fn sign_ml_dsa(&self, message: &[u8]) -> ml_dsa::Signature<MlDsa65> {
+        ml_dsa::Signer::sign(&self.ml_dsa, message)
     }
 }
 
@@ -433,7 +541,13 @@ impl RemoteKeys {
 pub struct PairProof {
     /// The code's secret (base64).
     pub secret: String,
+    /// The keys the server stores and lists for the agent.
     pub keys: RemotePublicKeys,
+    /// The agent's ML-DSA-65 public key (base64). Only here and in the
+    /// record: the server never sees it. An agent from before sends none,
+    /// and is not confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_dsa: Option<String>,
     pub name: String,
     #[serde(default)]
     pub version: String,
@@ -462,6 +576,7 @@ pub fn seal_proof(
     let proof = PairProof {
         secret: b64(&*code.secret()),
         keys: keys.public(),
+        ml_dsa: Some(keys.ml_dsa_public().to_b64()),
         name: name.to_string(),
         version: version.to_string(),
         device: device.map(str::to_string),
@@ -478,8 +593,11 @@ pub fn open_proof(keyset: &Keyset, token_hash: &str, sealed: &HybridSealedBox) -
 }
 
 impl PairProof {
-    /// Does the proof hold the code's secret, and are the keys the server
-    /// lists for the agent the ones in the proof?
+    /// Does the proof hold the code's secret, are the keys the server lists
+    /// for the agent the ones in the proof, and does it carry an ML-DSA-65
+    /// key? An agent from before, which sends none, is refused with
+    /// [`Error::Unsupported`]: it could not sign its requests as the app
+    /// requires.
     pub fn check(&self, code: &PairingCode, listed: &RemotePublicKeys) -> Result<()> {
         let secret = Zeroizing::new(unb64(&self.secret).map_err(|_| Error::Decryption)?);
         if !constant_time_eq(&secret, &*code.secret()) {
@@ -488,8 +606,27 @@ impl PairProof {
         if &self.keys != listed {
             return Err(Error::PermissionDenied("the server lists other keys for this agent than it proved".into()));
         }
-        self.keys.verify()?;
+        if self.ml_dsa.is_none() {
+            return Err(Error::Unsupported(
+                "the agent's 2Secret is too old: it has no ML-DSA-65 key; update it and pair again".into(),
+            ));
+        }
+        self.pinned()?;
         Ok(())
+    }
+
+    /// The keys the record will pin. Validates them.
+    pub fn pinned(&self) -> Result<PinnedKeys> {
+        Ok(PinnedKeys {
+            keys: self.keys.verify()?,
+            ml_dsa: self.ml_dsa.as_deref().map(MlDsaPublicKey::from_b64).transpose()?,
+        })
+    }
+
+    /// The agent's fingerprint over all its keys ([`PinnedKeys::fingerprint`]),
+    /// the one `2secret agent pair` printed.
+    pub fn fingerprint(&self) -> Result<String> {
+        Ok(self.pinned()?.fingerprint())
     }
 }
 
@@ -501,8 +638,14 @@ pub struct AgentRecordData {
     pub name: String,
     #[serde(default)]
     pub version: String,
+    /// The keys the server lists for the agent.
     pub keys: RemotePublicKeys,
-    /// [`VerifiedKeys::fingerprint`], as shown when the agent was confirmed.
+    /// The agent's ML-DSA-65 public key (base64), from its proof. A record
+    /// from before agents signed with ML-DSA-65 has none: that agent is
+    /// refused and has to pair again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_dsa: Option<String>,
+    /// [`PinnedKeys::fingerprint`], as shown when the agent was confirmed.
     pub fingerprint: String,
     pub paired_at: i64,
     /// The computer the agent runs on, as it said.
@@ -540,7 +683,16 @@ impl AgentRecordData {
         if record.keys.agent_id()? != agent_id {
             return Err(Error::PermissionDenied("the agent record belongs to another agent".into()));
         }
+        record.pinned()?;
         Ok(record)
+    }
+
+    /// The keys this record pins, to check the agent's requests with.
+    pub fn pinned(&self) -> Result<PinnedKeys> {
+        Ok(PinnedKeys {
+            keys: self.keys.verify()?,
+            ml_dsa: self.ml_dsa.as_deref().map(MlDsaPublicKey::from_b64).transpose()?,
+        })
     }
 }
 
@@ -565,8 +717,8 @@ fn answer_aad(request_id: &str) -> String {
     format!("2secret/v1/agent-answer/{request_id}")
 }
 
-/// What the agent signs: the context, the request id and the exact bytes of
-/// the payload that follow the signature in the envelope.
+/// What the agent signs, with both keys: the context, the request id and the
+/// exact bytes of the payload that follow the signatures in the envelope.
 fn request_message(request_id: &str, payload: &[u8]) -> Vec<u8> {
     let mut out = REQUEST_CONTEXT.to_vec();
     out.push(b'\n');
@@ -576,7 +728,41 @@ fn request_message(request_id: &str, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The plaintext of a request envelope (after the 64-byte signature).
+/// A request's plaintext, taken apart. Two layouts:
+///
+/// - `REQUEST_MARKER ‖ Ed25519 signature (64) ‖ ML-DSA-65 signature (3309) ‖ payload`;
+/// - from before agents signed with ML-DSA-65: `Ed25519 signature (64) ‖ payload`.
+struct SignedRequest<'a> {
+    ed25519: Signature,
+    /// None in the layout from before.
+    ml_dsa: Option<&'a [u8]>,
+    payload: &'a [u8],
+}
+
+impl<'a> SignedRequest<'a> {
+    fn split(plain: &'a [u8]) -> Result<Self> {
+        let ed25519 = |bytes: &[u8]| Signature::from_bytes(bytes.try_into().expect("64 bytes"));
+        match plain.strip_prefix(REQUEST_MARKER) {
+            Some(rest) => {
+                if rest.len() < ED25519_SIGNATURE_LEN + ML_DSA_SIGNATURE_LEN {
+                    return Err(Error::Decryption);
+                }
+                let (ed, rest) = rest.split_at(ED25519_SIGNATURE_LEN);
+                let (ml_dsa, payload) = rest.split_at(ML_DSA_SIGNATURE_LEN);
+                Ok(Self { ed25519: ed25519(ed), ml_dsa: Some(ml_dsa), payload })
+            }
+            None => {
+                if plain.len() < ED25519_SIGNATURE_LEN {
+                    return Err(Error::Decryption);
+                }
+                let (ed, payload) = plain.split_at(ED25519_SIGNATURE_LEN);
+                Ok(Self { ed25519: ed25519(ed), ml_dsa: None, payload })
+            }
+        }
+    }
+}
+
+/// The plaintext of a request envelope (after the signatures).
 #[derive(Serialize, Deserialize)]
 struct RequestPayload {
     agent_id: String,
@@ -595,7 +781,8 @@ pub struct SealedRequest {
     pub reply_key: SymmetricKey,
 }
 
-/// Sign a request and seal it to the account, with a fresh reply key.
+/// Sign a request with both of the agent's keys and seal it to the account,
+/// with a fresh reply key.
 pub fn seal_request(
     keys: &RemoteKeys,
     account: &AccountPublicKeys,
@@ -613,9 +800,15 @@ pub fn seal_request(
         params,
         reply_key: reply_key.to_b64(),
     })?);
-    let signature = keys.sign(&request_message(&id, &payload));
-    let mut plain = Zeroizing::new(Vec::with_capacity(64 + payload.len()));
+    let message = Zeroizing::new(request_message(&id, &payload));
+    let signature = keys.sign(&message);
+    let ml_dsa = keys.sign_ml_dsa(&message).encode();
+    let mut plain = Zeroizing::new(Vec::with_capacity(
+        REQUEST_MARKER.len() + ED25519_SIGNATURE_LEN + ML_DSA_SIGNATURE_LEN + payload.len(),
+    ));
+    plain.extend_from_slice(REQUEST_MARKER);
     plain.extend_from_slice(&signature.to_bytes());
+    plain.extend_from_slice(ml_dsa.as_slice());
     plain.extend_from_slice(&payload);
     let request = seal_hybrid(&account.x25519, pq, &plain, request_aad(&id).as_bytes())?;
     Ok(SealedRequest { id, request, reply_key })
@@ -629,29 +822,47 @@ pub struct OpenedRequest {
     pub reply_key: SymmetricKey,
 }
 
-/// Open a request with the account's keys and check its signature against
-/// the agent's pinned keys. `now` bounds the request's age.
+fn open_plain(keyset: &Keyset, request_id: &str, sealed: &HybridSealedBox) -> Result<Zeroizing<Vec<u8>>> {
+    if !valid_request_id(request_id) {
+        return Err(invalid("malformed request id"));
+    }
+    open_hybrid(&keyset.private_key, &keyset.pq_private_key(), sealed, request_aad(request_id).as_bytes())
+}
+
+fn not_signed() -> Error {
+    Error::PermissionDenied("the request is not signed by the paired agent".into())
+}
+
+/// Open a request with the account's keys and check it against the keys
+/// pinned for the agent: it has to carry both signatures, and both have to
+/// verify. Refused are a request in the layout from before (no ML-DSA-65
+/// signature: from an agent with a pinned ML-DSA key, that is a forged
+/// downgrade), a request with only one valid signature, and every request of
+/// an agent that has to pair again ([`PinnedKeys::must_pair_again`]; see
+/// [`reply_key_to_refuse`]). `now` bounds the request's age.
 pub fn open_request(
     keyset: &Keyset,
-    agent: &VerifiedKeys,
+    agent: &PinnedKeys,
     request_id: &str,
     sealed: &HybridSealedBox,
     now: i64,
 ) -> Result<OpenedRequest> {
-    if !valid_request_id(request_id) {
-        return Err(invalid("malformed request id"));
+    let Some(ml_dsa_key) = &agent.ml_dsa else {
+        return Err(Error::PermissionDenied(PAIR_AGAIN.into()));
+    };
+    let plain = open_plain(keyset, request_id, sealed)?;
+    let signed = SignedRequest::split(&plain)?;
+    let Some(ml_dsa) = signed.ml_dsa else {
+        return Err(Error::PermissionDenied("the request carries no ML-DSA-65 signature".into()));
+    };
+    let message = Zeroizing::new(request_message(request_id, signed.payload));
+    // Both are checked, and both must hold.
+    let ed25519_valid = agent.keys.ed25519.verify_strict(&message, &signed.ed25519).is_ok();
+    let ml_dsa_valid = ml_dsa_key.verify(&message, ml_dsa);
+    if !(ed25519_valid && ml_dsa_valid) {
+        return Err(not_signed());
     }
-    let plain = open_hybrid(&keyset.private_key, &keyset.pq_private_key(), sealed, request_aad(request_id).as_bytes())?;
-    if plain.len() < 64 {
-        return Err(Error::Decryption);
-    }
-    let (signature, payload) = plain.split_at(64);
-    let signature = Signature::from_bytes(signature.try_into().expect("64 bytes"));
-    agent
-        .ed25519
-        .verify_strict(&request_message(request_id, payload), &signature)
-        .map_err(|_| Error::PermissionDenied("the request is not signed by the paired agent".into()))?;
-    let request: RequestPayload = serde_json::from_slice(payload)?;
+    let request: RequestPayload = serde_json::from_slice(signed.payload)?;
     if request.agent_id != agent.agent_id() {
         return Err(Error::PermissionDenied("the request names another agent".into()));
     }
@@ -660,6 +871,29 @@ pub fn open_request(
     }
     let reply_key = SymmetricKey::from_b64(&request.reply_key)?;
     Ok(OpenedRequest { ts: request.ts, method: request.method, params: request.params, reply_key })
+}
+
+/// For an agent that has to pair again ([`PinnedKeys::must_pair_again`]),
+/// whose every request is refused: open one only to tell the agent why. The
+/// reply key, when the request opens and carries a valid Ed25519 signature
+/// of the agent (in either layout, so an agent from before hears it too);
+/// nothing else of the request is used. The answer to send is
+/// [`AgentError::pair_again`].
+pub fn reply_key_to_refuse(
+    keyset: &Keyset,
+    agent: &PinnedKeys,
+    request_id: &str,
+    sealed: &HybridSealedBox,
+) -> Option<SymmetricKey> {
+    let plain = open_plain(keyset, request_id, sealed).ok()?;
+    let signed = SignedRequest::split(&plain).ok()?;
+    let message = Zeroizing::new(request_message(request_id, signed.payload));
+    agent.keys.ed25519.verify_strict(&message, &signed.ed25519).ok()?;
+    let request: RequestPayload = serde_json::from_slice(signed.payload).ok()?;
+    if request.agent_id != agent.agent_id() {
+        return None;
+    }
+    SymmetricKey::from_b64(&request.reply_key).ok()
 }
 
 /// The plaintext of an answer: the result, or the error.
@@ -871,12 +1105,14 @@ mod tests {
         let a = RemoteKeys::from_root([9u8; 32]);
         let b = RemoteKeys::from_root([9u8; 32]);
         assert_eq!(a.public(), b.public());
+        assert_eq!(a.ml_dsa_public(), b.ml_dsa_public());
         assert_eq!(a.agent_id(), b.agent_id());
         assert_eq!(a.fingerprint(), b.fingerprint());
         assert_ne!(a.public(), RemoteKeys::generate().public());
+        assert_ne!(a.ml_dsa_public(), RemoteKeys::generate().ml_dsa_public());
         let public = a.public();
         assert_eq!(public.agent_id().unwrap(), a.agent_id());
-        assert_eq!(public.fingerprint().unwrap(), a.fingerprint());
+        assert_eq!(a.pinned().fingerprint(), a.fingerprint());
         assert_eq!(public.verify().unwrap().to_remote(), public);
         assert_eq!(a.agent_id().len(), 19);
         // Each key is independent of the others.
@@ -885,6 +1121,57 @@ mod tests {
         assert!(bad.verify().is_err());
         let bad = RemotePublicKeys { ml_kem: public.x25519.clone(), ..public.clone() };
         assert!(bad.verify().is_err());
+    }
+
+    #[test]
+    fn the_ml_dsa_key_is_derived_from_the_root() {
+        let root = [9u8; 32];
+        let keys = RemoteKeys::from_root(root);
+        // HKDF-SHA256 of the root with the label, used as the FIPS 204 seed ξ.
+        let xi = hkdf32(&root, None, b"2secret/v1/agent/ml-dsa-65");
+        let expected = ml_dsa::SigningKey::<MlDsa65>::from_seed(&ml_dsa::Seed::from(*xi.as_bytes()));
+        assert_eq!(keys.ml_dsa_public().as_bytes(), expected.verifying_key().encode().as_slice());
+        assert_eq!(keys.ml_dsa_public().as_bytes().len(), ML_DSA_PUBLIC_KEY_LEN);
+        // Its own label: not the seed of any of the other keys.
+        for other in [INFO_X25519, INFO_ML_KEM, INFO_ED25519] {
+            let seed = ml_dsa::Seed::from(*hkdf32(&root, None, other).as_bytes());
+            let key = ml_dsa::SigningKey::<MlDsa65>::from_seed(&seed).verifying_key().encode();
+            assert_ne!(keys.ml_dsa_public().as_bytes(), key.as_slice());
+        }
+        // Fixed vectors: a change in the derivation breaks every pairing.
+        assert_eq!(
+            hex(&sha256(keys.ml_dsa_public().as_bytes())),
+            "3343caf564677a7869cf657775b47981d79fd8603aa582d3f56f37b2a9b1dd2f",
+            "the ML-DSA-65 key of the root 09…09"
+        );
+        assert_eq!(keys.fingerprint(), "6DB4-FADF-A36E-E5DB", "the fingerprint over all four keys");
+        // The fingerprint covers the ML-DSA key: without it, it differs
+        // (that is what an agent paired before shows).
+        let three = PinnedKeys { keys: keys.verified(), ml_dsa: None };
+        assert_ne!(three.fingerprint(), keys.fingerprint());
+        assert!(three.must_pair_again() && !keys.pinned().must_pair_again());
+    }
+
+    #[test]
+    fn ml_dsa_signatures_verify_with_the_agents_key_only() {
+        let keys = RemoteKeys::from_root([3u8; 32]);
+        let public = keys.ml_dsa_public();
+        let signature = keys.sign_ml_dsa(b"message").encode();
+        assert_eq!(signature.len(), ML_DSA_SIGNATURE_LEN);
+        assert!(public.verify(b"message", signature.as_slice()));
+        // Another message, another key, a changed or truncated signature.
+        assert!(!public.verify(b"messagE", signature.as_slice()));
+        assert!(!RemoteKeys::generate().ml_dsa_public().verify(b"message", signature.as_slice()));
+        let mut changed = signature.to_vec();
+        changed[100] ^= 1;
+        assert!(!public.verify(b"message", &changed));
+        assert!(!public.verify(b"message", &signature[..ML_DSA_SIGNATURE_LEN - 1]));
+        assert!(!public.verify(b"message", &[]));
+        // Keys of the wrong size are refused when parsed.
+        assert_eq!(MlDsaPublicKey::from_b64(&public.to_b64()).unwrap(), public);
+        assert!(MlDsaPublicKey::from_bytes(&public.as_bytes()[1..]).is_err());
+        assert!(MlDsaPublicKey::from_b64(&keys.public().ed25519).is_err());
+        assert!(MlDsaPublicKey::from_b64("not base64!").is_err());
     }
 
     #[test]
@@ -898,6 +1185,9 @@ mod tests {
         assert_eq!(proof.name, "Claude Code");
         assert_eq!(proof.device.as_deref(), Some("build-1"));
         proof.check(&code, &agent.public()).unwrap();
+        // The proof carries the ML-DSA key; the fingerprint covers it.
+        assert_eq!(proof.pinned().unwrap(), agent.pinned());
+        assert_eq!(proof.fingerprint().unwrap(), agent.fingerprint());
         // Another device cannot open it, nor another token's AAD.
         assert!(open_proof(&account(), &code.token_hash(), &sealed).is_err());
         assert!(open_proof(&keyset, "other", &sealed).is_err());
@@ -908,30 +1198,183 @@ mod tests {
         // A code for another account refuses to seal to this one.
         let foreign = PairingCode::new("https://s.example", &account().public_keys()).unwrap();
         assert!(seal_proof(&foreign, &account_keys, &agent, "x", "", None).is_err());
+        // An agent from before sends no ML-DSA key: refused as too old.
+        let old = PairProof { ml_dsa: None, ..proof.clone() };
+        assert!(matches!(old.check(&code, &agent.public()), Err(Error::Unsupported(_))));
+        let json = serde_json::to_value(&old).unwrap();
+        assert!(json.get("ml_dsa").is_none(), "{json}");
+        // A malformed ML-DSA key is refused too.
+        let bad = PairProof { ml_dsa: Some(agent.public().ed25519), ..proof.clone() };
+        assert!(bad.check(&code, &agent.public()).is_err());
+    }
+
+    fn record_for(agent: &RemoteKeys) -> AgentRecordData {
+        AgentRecordData {
+            name: "Claude Code".into(),
+            version: "2.1".into(),
+            keys: agent.public(),
+            ml_dsa: Some(agent.ml_dsa_public().to_b64()),
+            fingerprint: agent.fingerprint(),
+            paired_at: 1_700_000_000,
+            device: None,
+            paired_on: Some("MacBook".into()),
+        }
     }
 
     #[test]
     fn record_roundtrip_and_pinning() {
         let keyset = account();
         let agent = RemoteKeys::generate();
-        let record = AgentRecordData {
-            name: "Claude Code".into(),
-            version: "2.1".into(),
-            keys: agent.public(),
-            fingerprint: agent.fingerprint(),
-            paired_at: 1_700_000_000,
-            device: None,
-            paired_on: Some("MacBook".into()),
-        };
+        let record = record_for(&agent);
         let enc = record.seal(&keyset.account_key, "acc", &agent.agent_id()).unwrap();
         let back = AgentRecordData::open(&enc, &keyset.account_key, "acc", &agent.agent_id(), &agent.public()).unwrap();
         assert_eq!(back, record);
+        assert_eq!(back.pinned().unwrap(), agent.pinned());
         assert!(AgentRecordData::open(&enc, &keyset.account_key, "other", &agent.agent_id(), &agent.public()).is_err());
         assert!(
             AgentRecordData::open(&enc, &SymmetricKey::generate(), "acc", &agent.agent_id(), &agent.public()).is_err()
         );
         let swapped = RemoteKeys::generate().public();
         assert!(AgentRecordData::open(&enc, &keyset.account_key, "acc", &agent.agent_id(), &swapped).is_err());
+        // A record with a malformed ML-DSA key does not open.
+        let bad = AgentRecordData { ml_dsa: Some("AAAA".into()), ..record.clone() };
+        let enc = bad.seal(&keyset.account_key, "acc", &agent.agent_id()).unwrap();
+        assert!(AgentRecordData::open(&enc, &keyset.account_key, "acc", &agent.agent_id(), &agent.public()).is_err());
+    }
+
+    #[test]
+    fn a_record_from_before_pins_no_ml_dsa_key() {
+        let keyset = account();
+        let agent = RemoteKeys::generate();
+        // A record as 2Secret wrote it before agents signed with ML-DSA-65.
+        let old = json!({
+            "name": "Claude Code", "version": "2.0", "keys": agent.public(),
+            "fingerprint": "AAAA-BBBB-CCCC-DDDD", "paired_at": 1_700_000_000
+        });
+        let enc =
+            encrypt_json(&keyset.account_key, &old, AgentRecordData::aad("acc", &agent.agent_id()).as_bytes()).unwrap();
+        let record =
+            AgentRecordData::open(&enc, &keyset.account_key, "acc", &agent.agent_id(), &agent.public()).unwrap();
+        assert_eq!(record.ml_dsa, None);
+        let pinned = record.pinned().unwrap();
+        assert!(pinned.must_pair_again());
+
+        // Every request of that agent is refused, also one with both valid
+        // signatures; the app can still tell the agent why.
+        let now = 1_700_000_000;
+        let sealed = seal_request(&agent, &keyset.public_keys(), "ping", Value::Null, now).unwrap();
+        let refused = open_request(&keyset, &pinned, &sealed.id, &sealed.request, now);
+        assert!(matches!(refused, Err(Error::PermissionDenied(m)) if m.contains("pair it again")));
+        let key = reply_key_to_refuse(&keyset, &pinned, &sealed.id, &sealed.request).unwrap();
+        assert_eq!(key, sealed.reply_key);
+        // An agent from before (the layout without ML-DSA) hears it too.
+        let legacy = seal_custom(&agent, &keyset, now, before);
+        let key = reply_key_to_refuse(&keyset, &pinned, &legacy.0, &legacy.1).unwrap();
+        assert_eq!(key, legacy.2);
+        // Not someone else's request in its name, nor another account's.
+        let other = RemoteKeys::generate();
+        let forged = seal_request(&other, &keyset.public_keys(), "ping", Value::Null, now).unwrap();
+        assert!(reply_key_to_refuse(&keyset, &pinned, &forged.id, &forged.request).is_none());
+        assert!(reply_key_to_refuse(&account(), &pinned, &sealed.id, &sealed.request).is_none());
+        assert!(reply_key_to_refuse(&keyset, &pinned, &new_request_id(), &sealed.request).is_none());
+    }
+
+    /// The parts of a request made by hand.
+    #[derive(Clone)]
+    struct Parts {
+        message: Vec<u8>,
+        ed25519: Vec<u8>,
+        ml_dsa: Vec<u8>,
+        payload: Vec<u8>,
+    }
+
+    /// Makes a request's plaintext from its parts.
+    type Layout<'a> = dyn Fn(&Parts) -> Vec<u8> + 'a;
+
+    /// A request of `signer`'s sealed by hand: `layout` gets the request
+    /// message, the signer's two signatures over it and the payload, and
+    /// returns the plaintext. Returns the id, the envelope and the reply key.
+    fn seal_custom(
+        signer: &RemoteKeys,
+        account: &Keyset,
+        now: i64,
+        layout: impl Fn(&Parts) -> Vec<u8>,
+    ) -> (String, HybridSealedBox, SymmetricKey) {
+        let id = new_request_id();
+        let reply_key = SymmetricKey::generate();
+        let payload = serde_json::to_vec(&RequestPayload {
+            agent_id: signer.agent_id(),
+            ts: now,
+            method: "ping".into(),
+            params: Value::Null,
+            reply_key: reply_key.to_b64(),
+        })
+        .unwrap();
+        let message = request_message(&id, &payload);
+        let parts = Parts {
+            ed25519: signer.sign(&message).to_bytes().to_vec(),
+            ml_dsa: signer.sign_ml_dsa(&message).encode().to_vec(),
+            message,
+            payload,
+        };
+        let plain = layout(&parts);
+        let keys = account.public_keys();
+        let sealed =
+            seal_hybrid(&keys.x25519, keys.ml_kem.as_ref().unwrap(), &plain, request_aad(&id).as_bytes()).unwrap();
+        (id, sealed, reply_key)
+    }
+
+    fn both(p: &Parts) -> Vec<u8> {
+        [REQUEST_MARKER, &p.ed25519, &p.ml_dsa, &p.payload].concat()
+    }
+
+    fn before(p: &Parts) -> Vec<u8> {
+        [&p.ed25519[..], &p.payload].concat()
+    }
+
+    #[test]
+    fn requests_need_both_signatures() {
+        let keyset = account();
+        let agent = RemoteKeys::generate();
+        let pinned = agent.pinned();
+        let now = 1_700_000_000;
+        let open = |layout: &Layout<'_>| {
+            let (id, sealed, _) = seal_custom(&agent, &keyset, now, layout);
+            open_request(&keyset, &pinned, &id, &sealed, now)
+        };
+
+        // The layout seal_request makes, made by hand: taken.
+        assert!(open(&both).is_ok());
+
+        // The layout from before (no ML-DSA signature) with a valid Ed25519
+        // signature: refused for an agent with a pinned ML-DSA key (a forged
+        // downgrade).
+        assert!(matches!(open(&before), Err(Error::PermissionDenied(m)) if m.contains("no ML-DSA-65")));
+
+        // Only one valid signature: the other one by another key, over
+        // another message, or zeros.
+        let stranger = RemoteKeys::generate();
+        let one_valid: [&Layout<'_>; 6] = [
+            &|p| both(&Parts { ml_dsa: stranger.sign_ml_dsa(&p.message).encode().to_vec(), ..p.clone() }),
+            &|p| both(&Parts { ed25519: stranger.sign(&p.message).to_bytes().to_vec(), ..p.clone() }),
+            &|p| both(&Parts { ml_dsa: agent.sign_ml_dsa(b"other").encode().to_vec(), ..p.clone() }),
+            &|p| both(&Parts { ed25519: agent.sign(b"other").to_bytes().to_vec(), ..p.clone() }),
+            &|p| both(&Parts { ml_dsa: vec![0; ML_DSA_SIGNATURE_LEN], ..p.clone() }),
+            &|p| both(&Parts { ed25519: vec![0; ED25519_SIGNATURE_LEN], ..p.clone() }),
+        ];
+        for (i, layout) in one_valid.iter().enumerate() {
+            assert!(matches!(open(layout), Err(Error::PermissionDenied(_))), "case {i}: one signature is not enough");
+        }
+
+        // Malformed: signatures cut short, the marker alone, the signatures
+        // without the marker (which do not pass for the layout from before).
+        let cut_short = |p: &Parts| [REQUEST_MARKER, &p.ed25519, &p.ml_dsa[..100]].concat();
+        let marker_only = |_: &Parts| REQUEST_MARKER.to_vec();
+        let no_marker = |p: &Parts| [&p.ed25519[..], &p.ml_dsa, &p.payload].concat();
+        let malformed: [&Layout<'_>; 3] = [&cut_short, &marker_only, &no_marker];
+        for (i, layout) in malformed.iter().enumerate() {
+            assert!(open(layout).is_err(), "malformed case {i}");
+        }
     }
 
     #[test]
@@ -943,7 +1386,7 @@ mod tests {
             seal_request(&agent, &keyset.public_keys(), "read", json!({"item": "GitHub", "field": "password"}), now)
                 .unwrap();
         assert!(valid_request_id(&sealed.id));
-        let opened = open_request(&keyset, &agent.verified(), &sealed.id, &sealed.request, now + 3).unwrap();
+        let opened = open_request(&keyset, &agent.pinned(), &sealed.id, &sealed.request, now + 3).unwrap();
         assert_eq!(opened.method, "read");
         assert_eq!(opened.params["item"], "GitHub");
         assert_eq!(opened.ts, now);
@@ -968,17 +1411,20 @@ mod tests {
         let sealed = seal_request(&agent, &keyset.public_keys(), "ping", Value::Null, now).unwrap();
         // Another agent's pinned key: the signature does not verify.
         let other = RemoteKeys::generate();
-        assert!(open_request(&keyset, &other.verified(), &sealed.id, &sealed.request, now).is_err());
+        assert!(open_request(&keyset, &other.pinned(), &sealed.id, &sealed.request, now).is_err());
         // Another account cannot open it.
-        assert!(open_request(&account(), &agent.verified(), &sealed.id, &sealed.request, now).is_err());
+        assert!(open_request(&account(), &agent.pinned(), &sealed.id, &sealed.request, now).is_err());
         // The id is bound: the same envelope under another id fails.
-        assert!(open_request(&keyset, &agent.verified(), &new_request_id(), &sealed.request, now).is_err());
-        assert!(open_request(&keyset, &agent.verified(), "short", &sealed.request, now).is_err());
+        assert!(open_request(&keyset, &agent.pinned(), &new_request_id(), &sealed.request, now).is_err());
+        assert!(open_request(&keyset, &agent.pinned(), "short", &sealed.request, now).is_err());
         // Too old.
-        assert!(open_request(&keyset, &agent.verified(), &sealed.id, &sealed.request, now + 2000).is_err());
+        assert!(open_request(&keyset, &agent.pinned(), &sealed.id, &sealed.request, now + 2000).is_err());
         // A request signed by another agent but claiming this agent's id.
         let forged = seal_request(&other, &keyset.public_keys(), "ping", Value::Null, now).unwrap();
-        assert!(open_request(&keyset, &agent.verified(), &forged.id, &forged.request, now).is_err());
+        assert!(open_request(&keyset, &agent.pinned(), &forged.id, &forged.request, now).is_err());
+        // The agent's own keys with another agent's ML-DSA key pinned.
+        let mixed = PinnedKeys { ml_dsa: Some(other.ml_dsa_public()), ..agent.pinned() };
+        assert!(open_request(&keyset, &mixed, &sealed.id, &sealed.request, now).is_err());
     }
 
     #[test]

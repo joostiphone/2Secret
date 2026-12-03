@@ -503,6 +503,7 @@ impl Session {
                 WrappedKey::wrap_symmetric(&self.keyset.account_key, &key, &key_aad)
             } else {
                 let keys = self.recipient(&m.account_id, &m.email, &m.public_key, m.pq_public_key.as_deref())?;
+                keys.require_post_quantum(&m.email)?;
                 WrappedKey::wrap_for(&keys, &key, &key_aad)?
             };
             wrapped.push(MemberKey { account_id: m.account_id.clone(), wrapped_key });
@@ -845,8 +846,9 @@ impl Session {
         Ok(())
     }
 
-    /// Wrap a vault key for another account (vault sharing): hybrid
-    /// post-quantum when the recipient has an ML-KEM key.
+    /// Wrap a vault key for another account (vault sharing): to its X25519
+    /// and ML-KEM keys together; an account without an ML-KEM key is refused
+    /// ([`Error::NeedsUpdate`]).
     pub fn wrap_vault_key_for(&self, vault_id: &str, recipient: &AccountPublicKeys) -> Result<WrappedKey> {
         let key = self.vault_key(vault_id).ok_or_else(|| Error::not_found(format!("vault {vault_id}")))?;
         WrappedKey::wrap_for(recipient, key, &aad::vault_key(vault_id))

@@ -9,12 +9,14 @@
 ignore = [
     # rsa: Marvin timing side channel. Fixed in rsa 0.10, which only ssh-key
     # 0.7 uses, and that is still a release candidate (move together with
-    # p256 0.14, below). RSA keys sign only on the device, each signature
-    # after the person's choice: the desktop SSH agent over a local socket,
-    # and RS256 passkeys (with blinding) when signing in. Nothing decrypts with
-    # RSA, and no remote party can ask for signatures at will. Ed25519 keys
-    # are not affected.
-    { id = "RUSTSEC-2023-0071", reason = "fix needs ssh-key 0.7 (release candidate); local, user-approved RSA signatures only (SSH agent, RS256 passkeys)" },
+    # p256 0.14, below). The attack needs many timed private-key operations
+    # an attacker can trigger. RSA keys sign only on the device, each
+    # signature after the person's choice and with blinding: the desktop SSH
+    # agent over a local socket, and RS256 passkeys when signing in. The apps
+    # also generate RSA keys (SSH Key items, passkeys) and read their size,
+    # which uses no private-key operation an attacker can time. Nothing
+    # decrypts with RSA. Ed25519 keys are not affected.
+    { id = "RUSTSEC-2023-0071", reason = "fix needs ssh-key 0.7 (release candidate); local, user-approved RSA signatures with blinding (SSH agent, RS256 passkeys) and key generation only" },
     # crypto-bigint 0.5 (through p256/p384 0.13 and ssh-key 0.6): timing
     # variability in big-integer arithmetic. Fixed in crypto-bigint 0.7, which
     # p256 0.14 uses, but ssh-key 0.7 is still a release candidate. P-256 is

@@ -178,7 +178,8 @@ fn status(ctx: &Ctx) -> Result<()> {
             "agents": agents.iter().map(|(client, id)| json!({ "client": client, "agent_id": id })).collect::<Vec<_>>(),
             "browsers": browsers,
             "pairings": pairings.iter().map(|(_, p)| json!({ "name": p.name, "server": p.server, "agent_id": p.agent_id,
-                "fingerprint": p.fingerprint(), "account_fingerprint": p.account_fingerprint })).collect::<Vec<_>>(),
+                "fingerprint": p.fingerprint(), "account_fingerprint": p.account_fingerprint,
+                "pair_again": p.must_pair_again() })).collect::<Vec<_>>(),
         }));
         return Ok(());
     }
@@ -209,6 +210,12 @@ fn status(ctx: &Ctx) -> Result<()> {
         for (_, p) in pairings {
             println!("  {:<24} {} on {}", p.name, p.agent_id, p.server);
             println!("  {:<24} fingerprint {} · account {}", "", p.fingerprint(), p.account_fingerprint);
+            if p.must_pair_again() {
+                println!(
+                    "  {:<24} paired before requests carried an ML-DSA-65 signature: 2Secret refuses it, pair again",
+                    ""
+                );
+            }
         }
     }
     Ok(())

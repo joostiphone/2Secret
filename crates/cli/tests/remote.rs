@@ -84,7 +84,8 @@ fn answers(stdout: &[u8]) -> Vec<(u64, String, bool)> {
 }
 
 /// The owner's 2Secret: fetches requests, allows everything but one-time
-/// codes, and answers. Stops when `stop` is set.
+/// codes, and answers. An agent whose record pins no ML-DSA-65 key is told
+/// to pair again, as the app does. Stops when `stop` is set.
 fn owner_app(session: Arc<Mutex<Session>>, stop: Arc<AtomicBool>) -> tokio::task::JoinHandle<Vec<String>> {
     tokio::spawn(async move {
         let mut seen = Vec::new();
@@ -97,7 +98,7 @@ fn owner_app(session: Arc<Mutex<Session>>, stop: Arc<AtomicBool>) -> tokio::task
                     let record =
                         AgentRecordData::open(d.record.as_ref()?, s.account_key(), &s.account().id, &d.id, &d.keys)
                             .ok()?;
-                    Some((d.id, record.keys.verify().unwrap()))
+                    Some((d.id, record.pinned().unwrap()))
                 })
                 .collect()
         };
@@ -108,6 +109,17 @@ fn owner_app(session: Arc<Mutex<Session>>, stop: Arc<AtomicBool>) -> tokio::task
             };
             for r in requests {
                 let Some((_, keys)) = agents.iter().find(|(id, _)| *id == r.agent_id) else { continue };
+                if keys.must_pair_again() {
+                    let reply_key = {
+                        let s = session.lock().unwrap();
+                        agent_remote::reply_key_to_refuse(s.keyset(), keys, &r.id, &r.request).unwrap()
+                    };
+                    seen.push("refused".into());
+                    let answer =
+                        agent_remote::seal_answer(&reply_key, &r.id, &Err(agent::AgentError::pair_again())).unwrap();
+                    let _ = client.answer_agent_request(&r.id, answer).await;
+                    continue;
+                }
                 let opened = {
                     let s = session.lock().unwrap();
                     agent_remote::open_request(s.keyset(), keys, &r.id, &r.request, now()).unwrap()
@@ -192,11 +204,13 @@ async fn pair_ask_and_revoke_through_the_relay() {
     proof.check(&code, &dto.keys).unwrap();
     assert_eq!(proof.name, "Build server");
     assert_eq!(proof.device.as_deref(), Some("build-1"));
-    assert_eq!(dto.keys.fingerprint().unwrap(), fingerprint, "the CLI shows the fingerprint the app shows");
+    assert_eq!(proof.fingerprint().unwrap(), fingerprint, "the CLI shows the fingerprint the app shows");
+    assert!(proof.ml_dsa.is_some(), "the agent sends its ML-DSA-65 key");
     let record = AgentRecordData {
         name: proof.name.clone(),
         version: proof.version.clone(),
         keys: dto.keys.clone(),
+        ml_dsa: proof.ml_dsa.clone(),
         fingerprint: fingerprint.clone(),
         paired_at: now(),
         device: proof.device.clone(),
@@ -281,6 +295,101 @@ async fn pair_ask_and_revoke_through_the_relay() {
         .unwrap();
     let got = answers(&out.stdout);
     assert!(got[1].2 && got[1].1.contains("not paired"), "{:?}", got);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// An agent confirmed by a 2Secret from before agents signed with ML-DSA-65
+/// (its record pins no ML-DSA key): the owner's current 2Secret refuses
+/// every request and the agent says to pair again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_record_without_an_ml_dsa_key_means_pairing_again() {
+    let (url, _state) = start_server().await;
+    let (owner, _sk) = twosecret_client::signup(
+        &url,
+        "Alice",
+        "alice@example.com",
+        PW,
+        None,
+        "laptop",
+        "Personal",
+        KdfParams::insecure_for_tests(),
+    )
+    .await
+    .unwrap();
+    let client = twosecret_client::client_for(&owner).unwrap();
+    let code = PairingCode::new(&url, &owner.public_keys()).unwrap();
+    client.create_agent_pairing(&code.token_hash()).await.unwrap();
+    let home = temp_home("old-record");
+    let out = cli(&home).args(["agent", "pair", &code.uri(), "--name", "Build server"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    // Confirmed as a 2Secret from before did: the ML-DSA key is left out.
+    let dto = client.agents().await.unwrap().into_iter().next().expect("pending agent listed");
+    let proof =
+        agent_remote::open_proof(owner.keyset(), dto.token_hash.as_deref().unwrap(), dto.proof.as_ref().unwrap())
+            .unwrap();
+    let record = AgentRecordData {
+        name: proof.name.clone(),
+        version: proof.version.clone(),
+        keys: dto.keys.clone(),
+        ml_dsa: None,
+        fingerprint: "AAAA-BBBB-CCCC-DDDD".into(),
+        paired_at: now(),
+        device: proof.device.clone(),
+        paired_on: Some("laptop".into()),
+    };
+    let enc = record.seal(owner.account_key(), &owner.account().id, &dto.id).unwrap();
+    client.confirm_agent(&dto.id, enc).await.unwrap();
+
+    let session = Arc::new(Mutex::new(owner));
+    let stop = Arc::new(AtomicBool::new(false));
+    let app = owner_app(session.clone(), stop.clone());
+    let out = tokio::task::spawn_blocking({
+        let home = home.clone();
+        move || {
+            cli(&home)
+                .args(["mcp", "--remote"])
+                .write_stdin(mcp_lines(&[(2, "search_items", json!({"query": "git"}))]))
+                .output()
+                .unwrap()
+        }
+    })
+    .await
+    .unwrap();
+    stop.store(true, Ordering::SeqCst);
+    let seen = app.await.unwrap();
+    assert_eq!(seen, ["refused"]);
+    let got = answers(&out.stdout);
+    assert!(got[1].2 && got[1].1.contains("ML-DSA-65") && got[1].1.contains("2secret agent pair"), "{:?}", got);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_pairing_file_from_before_is_refused_here() {
+    let home = temp_home("old-file");
+    let account = twosecret_core::crypto::Keyset::generate().public_keys();
+    let keys = agent_remote::RemoteKeys::generate();
+    // remote-<name>.json as 2Secret wrote it before agents signed with
+    // ML-DSA-65.
+    let old = json!({
+        "version": 1, "server": "http://127.0.0.1:9", "name": "Old", "agent_id": keys.agent_id(),
+        "account": { "x25519": account.x25519.to_b64(), "ml_kem": account.ml_kem.as_ref().unwrap().to_b64(),
+                     "fingerprint": account.fingerprint() },
+        "root": twosecret_core::util::b64(keys.root()),
+    });
+    std::fs::write(home.join("remote-old.json"), old.to_string()).unwrap();
+    let status: Value =
+        serde_json::from_slice(&cli(&home).args(["--json", "agent", "status"]).output().unwrap().stdout).unwrap();
+    assert_eq!(status["pairings"][0]["pair_again"], true);
+    let text = String::from_utf8_lossy(&cli(&home).args(["agent", "status"]).output().unwrap().stdout).into_owned();
+    assert!(text.contains("pair again"), "{text}");
+    let out = cli(&home)
+        .args(["mcp", "--remote"])
+        .write_stdin(mcp_lines(&[(2, "search_items", json!({"query": "git"}))]))
+        .output()
+        .unwrap();
+    let got = answers(&out.stdout);
+    assert!(got[1].2 && got[1].1.contains("ML-DSA-65"), "{:?}", got);
     let _ = std::fs::remove_dir_all(&home);
 }
 

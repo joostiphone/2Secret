@@ -377,6 +377,11 @@ async fn emergency_upkeep<A: SessionAccess>(
             }
             Err(e) => return Err(e.into()),
         };
+        // An account from 2Secret 1.0 without an ML-KEM key gets nothing
+        // until it updates: nothing is sealed to X25519 alone.
+        if recipient.ml_kem.is_none() {
+            continue;
+        }
         let keys = access.with_session(|s| s.emergency_keys_for(&recipient, &contact.keys))??;
         if keys.is_empty() {
             continue;
@@ -456,6 +461,7 @@ pub async fn share_vault(session: &mut Session, vault_id: &str, email: &str, rol
         return Err(twosecret_core::Error::invalid("you already have access to this vault").into());
     }
     let keys = session.recipient(&user.account_id, &user.email, &user.public_key, user.pq_public_key.as_deref())?;
+    keys.require_post_quantum(&user.email)?;
     let wrapped = session.wrap_vault_key_for(vault_id, &keys)?;
     let key_rev = session.profile().vault(vault_id).map(|v| v.key_rev);
     client
@@ -481,6 +487,7 @@ pub async fn add_emergency_contact(session: &mut Session, email: &str, wait_days
     }
     let recipient =
         session.recipient(&user.account_id, &user.email, &user.public_key, user.pq_public_key.as_deref())?;
+    recipient.require_post_quantum(&user.email)?;
     let keys = session.emergency_keys_for(&recipient, &[])?;
     client
         .add_emergency_contact(&AddEmergencyContactRequest { account_id: user.account_id.clone(), wait_days, keys })

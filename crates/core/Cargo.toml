@@ -25,9 +25,10 @@ url.workspace = true
 psl = "2"
 ml-kem = { version = "0.3", features = ["hazmat", "zeroize"] }
 # The post-quantum signature on update.json next to Ed25519 (update.rs,
-# examples/update-signing.rs) and ML-DSA passkeys (passkey.rs). Keys come
-# from our own randomness, so not its "getrandom" feature (which needs more
-# set-up for the web vault).
+# examples/update-signing.rs), the second signature of an agent elsewhere
+# (agent_remote.rs) and ML-DSA passkeys (passkey.rs). Keys come from our own
+# randomness, so not its "getrandom" feature (which needs more set-up for the
+# web vault); "zeroize" wipes signing keys from memory when they are dropped.
 ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "pkcs8", "zeroize"] }
 chacha20poly1305 = "0.10"
 argon2 = { version = "0.5", features = ["zeroize"] }
@@ -44,7 +45,9 @@ zxcvbn = "3"
 csv = "1.3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 quick-xml = "0.41"
-ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ed25519", "rand_core"] }
+# RSA for SSH Key items on every platform: judging the size of an RSA key
+# and making 4096-bit RSA keys (ssh.rs).
+ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ed25519", "rsa", "rand_core"] }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pem", "std"] }
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 aes-gcm = "0.10"

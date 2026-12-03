@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs8::DecodePrivateKey;
-use rsa::signature::SignatureEncoding;
+use rsa::signature::{RandomizedSigner, SignatureEncoding};
 use signature::Signer;
 use ssh_key::private::{KeypairData, RsaKeypair};
 use ssh_key::{Algorithm, HashAlg, PrivateKey, PublicKey, Signature};
@@ -199,11 +199,16 @@ pub fn sign(item: &Item, data: &[u8], flags: u32) -> Result<Vec<u8>> {
     let signature = match key.key_data() {
         // SHA-2 as the client asks; SHA-1 RSA signatures are obsolete.
         KeypairData::Rsa(keypair) => {
+            // With a random blinding factor (RUSTSEC-2023-0071): `sign`
+            // without a random number generator signs without one.
             let private = rsa_private_key(keypair)?;
+            let mut rng = rand::rngs::OsRng;
             let (hash, bytes) = if flags & RSA_SHA2_512 != 0 {
-                (HashAlg::Sha512, rsa::pkcs1v15::SigningKey::<sha2::Sha512>::new(private).sign(data).to_vec())
+                let key = rsa::pkcs1v15::SigningKey::<sha2::Sha512>::new(private);
+                (HashAlg::Sha512, key.try_sign_with_rng(&mut rng, data).map_err(|e| failed(&e))?.to_vec())
             } else if flags & RSA_SHA2_256 != 0 {
-                (HashAlg::Sha256, rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(private).sign(data).to_vec())
+                let key = rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(private);
+                (HashAlg::Sha256, key.try_sign_with_rng(&mut rng, data).map_err(|e| failed(&e))?.to_vec())
             } else {
                 return Err(Error::invalid("SHA-1 RSA signatures are not supported"));
             };

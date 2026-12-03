@@ -212,8 +212,8 @@ reach your 2Secret through your sync server instead:
 AI tool on the other computer
    │ MCP
    ▼
-2secret mcp --remote              its own keys (X25519, ML-KEM-768, Ed25519), kept in remote-<name>.json
-   │ sealed request, signed        the server relays envelopes it cannot open
+2secret mcp --remote              its own keys (X25519, ML-KEM-768, Ed25519, ML-DSA-65), kept in remote-<name>.json
+   │ sealed request, signed twice  the server relays envelopes it cannot open
    ▼
 sync server (sync.2secret.app or yours)
    │ long-poll
@@ -240,13 +240,21 @@ Setting it up:
    `claude mcp add 2secret -- 2secret mcp --remote`.
 
 From then on the tools are the same as for a local agent. Each request is
-sealed to your account and signed by the agent; every unlocked 2Secret of
+sealed to your account and signed by the agent twice, with Ed25519 and with
+the post-quantum ML-DSA-65; your 2Secret takes it only when both signatures
+match the keys you confirmed. Every unlocked 2Secret of
 yours (desktop and phone) shows the question, the first answer counts, and
 the answer travels back encrypted with a key only that request held. A
 request waits for your answer for ten minutes. Your permissions ("until
 2Secret locks", "for 8 hours") and the log are kept per device, as for local
 agents. Revoke an agent under *Settings → Agents elsewhere* on any device;
 `2secret agent unpair` forgets the pairing on the agent's computer.
+
+An agent paired before 2Secret required the ML-DSA-65 signature cannot sign
+that way, so 2Secret refuses all its requests. Its row under *Settings →
+Agents elsewhere* says so, and the agent is told to pair again (`2secret
+agent status` shows it too). Update 2Secret on the agent's computer, revoke
+the old agent and pair it again as above.
 
 `fill_login` from elsewhere fills the browser on the *agent's* computer: start
 that browser with `--remote-debugging-port=9222` (Chrome, Edge, Brave,

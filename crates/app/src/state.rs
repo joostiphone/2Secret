@@ -943,6 +943,10 @@ pub fn core_error(e: &twosecret_core::Error) -> String {
         E::FolderNotFound(path) => format!("{} ({path})", t("err.folder_not_found")),
         E::FolderOtherAccount => t("err.folder_other_account").into(),
         E::VaultShared => t("err.vault_shared").into(),
+        E::NeedsUpdate(who) => {
+            let who = if who.is_empty() { t("err.other_account") } else { who.as_str() };
+            t("err.needs_update").replace("{who}", who)
+        }
         other => other.to_string(),
     }
 }
