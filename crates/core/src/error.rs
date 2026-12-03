@@ -26,6 +26,14 @@ pub enum Error {
     /// (see `Session::recipient`).
     #[error("{0}")]
     KeyChanged(crate::profile::KeyChange),
+    /// Another account has no post-quantum (ML-KEM) key yet: an account from
+    /// 2Secret 1.0 that has not been updated. Nothing is sealed to X25519
+    /// alone, so it has to update first. Holds the e-mail address, if known.
+    #[error(
+        "{} has to update 2Secret first: the account has no post-quantum key yet",
+        if .0.is_empty() { "the other account" } else { .0.as_str() }
+    )]
+    NeedsUpdate(String),
     #[error("key derivation failed: {0}")]
     Kdf(String),
     #[error("import failed: {0}")]

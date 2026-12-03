@@ -230,9 +230,16 @@ sync: their device then re-wraps the vault key with its own account key
 vaults therefore rest on 256-bit symmetric keys only.
 
 Accounts created with 2Secret 1.0 publish their ML-KEM public key on their
-first sync with 1.1. Until a recipient has done so, vaults shared with them
-fall back to X25519 alone, and their device re-wraps the key symmetrically on
-its next sync as described above.
+first sync with 1.1. Since 1.18 nothing is sealed to X25519 alone: an account
+without an ML-KEM key gets no vault key (sharing, a replaced key, emergency
+access) until it updates. The apps and the command line say so when you
+share a vault with it, replace a vault's key or add it as an emergency
+contact. Up to
+1.17, vaults shared with such an account fell back to X25519 alone; that
+key was re-wrapped symmetrically on the recipient's next sync, and the next
+replacement of the vault key is sealed hybrid. This also means a server that
+leaves out someone's ML-KEM key, on the very first contact, gets a refusal
+instead of a vault key sealed to X25519 alone.
 
 ### Fingerprints
 
@@ -353,8 +360,10 @@ An account can trust up to ten other accounts on the same server as
   fingerprint) and uploads it. Its devices keep this up to date on every sync:
   new vaults and replaced keys are sealed again. The server cannot open these
   keys and holds them back. Unlike a shared vault's key, they stay sealed to
-  the contact's public keys (hybrid when the contact has an ML-KEM key) for
-  as long as the arrangement lasts.
+  the contact's public keys for as long as the arrangement lasts. A contact
+  whose account has no ML-KEM key yet (2Secret 1.0, never updated) gets no
+  keys until it updates; keys sealed to X25519 alone by 1.17 or earlier are
+  sealed hybrid again when the vault's key is replaced.
 - The contact asks for access. The owner's apps show the request; the owner
   can approve it at once or deny it. Without either, the server grants it when
   the waiting period has passed. Then the contact can open the vaults: the

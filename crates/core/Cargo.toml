@@ -43,7 +43,9 @@ zxcvbn = "3"
 csv = "1.3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 quick-xml = "0.41"
-ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ed25519", "rand_core"] }
+# RSA for SSH Key items on every platform: judging the size of an RSA key
+# and making 4096-bit RSA keys (ssh.rs).
+ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ed25519", "rsa", "rand_core"] }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pem", "std"] }
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 aes-gcm = "0.10"

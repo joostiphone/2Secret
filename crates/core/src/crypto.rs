@@ -624,6 +624,16 @@ impl AccountPublicKeys {
         Ok(Self { x25519: PublicKey::from_b64(x25519)?, ml_kem: ml_kem.map(PqPublicKey::from_b64).transpose()? })
     }
 
+    /// Refuse an account without an ML-KEM key, naming it (`who`, its e-mail
+    /// address): vault keys are only sealed to X25519 and ML-KEM together
+    /// (see [`WrappedKey::wrap_for`]).
+    pub fn require_post_quantum(&self, who: &str) -> Result<()> {
+        match self.ml_kem {
+            Some(_) => Ok(()),
+            None => Err(Error::NeedsUpdate(who.to_string())),
+        }
+    }
+
     /// Short human-verifiable fingerprint over both keys, e.g.
     /// `3F9A-77C1-0B2E-91D4`.
     pub fn fingerprint(&self) -> String {
@@ -841,8 +851,9 @@ impl Keyset {
 pub enum WrappedKey {
     /// Encrypted with the member's own account key (personal vaults).
     Symmetric { ct: EncString },
-    /// Encrypted to the member's X25519 public key (vaults shared by someone
-    /// else, before the member had a post-quantum key).
+    /// Encrypted to the member's X25519 public key alone (vaults shared up to
+    /// 2Secret 1.17 with an account that had no post-quantum key yet). Still
+    /// opened; no longer made.
     Sealed { epk: String, ct: EncString },
     /// Encrypted to the member's X25519 and ML-KEM-768 public keys.
     HybridSealed { epk: String, kem_ct: String, ct: EncString },
@@ -853,21 +864,23 @@ impl WrappedKey {
         WrappedKey::Symmetric { ct: encrypt(wrapping_key, key.as_bytes(), aad) }
     }
 
+    /// A key wrapped to X25519 alone, as 2Secret did up to 1.17 for accounts
+    /// without an ML-KEM key. Such keys can still be opened; new ones are
+    /// only made in tests.
+    #[cfg(test)]
     pub fn wrap_sealed(recipient: &PublicKey, key: &SymmetricKey, aad: &[u8]) -> Result<Self> {
         let sealed = seal(recipient, key.as_bytes(), aad)?;
         Ok(WrappedKey::Sealed { epk: sealed.epk, ct: sealed.ct })
     }
 
-    /// Wrap for another account: hybrid post-quantum when the recipient has
-    /// an ML-KEM key, X25519 only otherwise.
+    /// Wrap for another account: to its X25519 and ML-KEM-768 keys together.
+    /// An account without an ML-KEM key (from 2Secret 1.0, never updated) is
+    /// refused with [`Error::NeedsUpdate`]: nothing is sealed to X25519 alone,
+    /// which a quantum computer could open later.
     pub fn wrap_for(recipient: &AccountPublicKeys, key: &SymmetricKey, aad: &[u8]) -> Result<Self> {
-        Ok(match &recipient.ml_kem {
-            Some(pq) => {
-                let sealed = seal_hybrid(&recipient.x25519, pq, key.as_bytes(), aad)?;
-                WrappedKey::HybridSealed { epk: sealed.epk, kem_ct: sealed.kem_ct, ct: sealed.ct }
-            }
-            None => Self::wrap_sealed(&recipient.x25519, key, aad)?,
-        })
+        let pq = recipient.ml_kem.as_ref().ok_or_else(|| Error::NeedsUpdate(String::new()))?;
+        let sealed = seal_hybrid(&recipient.x25519, pq, key.as_bytes(), aad)?;
+        Ok(WrappedKey::HybridSealed { epk: sealed.epk, kem_ct: sealed.kem_ct, ct: sealed.ct })
     }
 
     pub fn unwrap(&self, keyset: &Keyset, aad: &[u8]) -> Result<SymmetricKey> {
@@ -1035,15 +1048,25 @@ mod tests {
     }
 
     #[test]
-    fn wrap_for_uses_post_quantum_when_available() {
+    fn wrap_for_is_post_quantum_only() {
         let recipient = Keyset::generate();
         let vault_key = SymmetricKey::generate();
         let hybrid = WrappedKey::wrap_for(&recipient.public_keys(), &vault_key, b"v").unwrap();
         assert!(matches!(hybrid, WrappedKey::HybridSealed { .. }) && hybrid.is_sealed());
         assert_eq!(hybrid.unwrap(&recipient, b"v").unwrap().as_bytes(), vault_key.as_bytes());
+        // An account without an ML-KEM key gets nothing: no X25519 alone.
         let classic_only = AccountPublicKeys { x25519: recipient.public_key(), ml_kem: None };
-        let classic = WrappedKey::wrap_for(&classic_only, &vault_key, b"v").unwrap();
-        assert!(matches!(classic, WrappedKey::Sealed { .. }));
+        let err = WrappedKey::wrap_for(&classic_only, &vault_key, b"v").unwrap_err();
+        assert!(matches!(err, Error::NeedsUpdate(_)), "{err}");
+        let err = classic_only.require_post_quantum("old@example.com").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "old@example.com has to update 2Secret first: the account has no post-quantum key yet"
+        );
+        assert!(recipient.public_keys().require_post_quantum("new@example.com").is_ok());
+        // A key wrapped to X25519 alone by an older version still opens.
+        let classic = WrappedKey::wrap_sealed(&recipient.public_key(), &vault_key, b"v").unwrap();
+        assert!(classic.is_sealed());
         assert_eq!(classic.unwrap(&recipient, b"v").unwrap().as_bytes(), vault_key.as_bytes());
         // The fingerprint covers both keys once the account has an ML-KEM key.
         assert_ne!(recipient.public_keys().fingerprint(), classic_only.fingerprint());

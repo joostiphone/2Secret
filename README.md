@@ -45,7 +45,7 @@ is free, open source, and you can host the sync server yourself.
 | ⏱️ **One-time passwords** | Built-in TOTP authenticator (RFC 6238, SHA-1/256/512, Steam Guard) with live codes. Setup links (`otpauth://`) open 2Secret on Windows, Linux and Mac, the desktop apps read setup QR codes straight from the screen, and on iPhone and iPad QR codes scanned with the camera work too (*Set Up Codes In*). |
 | 🛡️ **Watchtower** | Finds weak, reused and old passwords, unencrypted (`http://`) sites, expired and expiring cards/documents, and – opt-in – passwords from data breaches via Have I Been Pwned (k-anonymity: only 5 hash characters leave your device). |
 | 📊 **Dashboard** | After unlocking: your favourites, recent changes, vaults and security score at a glance, without showing any secrets. Or start with all items, favourites or Watchtower. |
-| 🎲 **Password generator** | Random passwords, memorable passphrases (EFF wordlist) and PINs with entropy and strength estimates (zxcvbn). In the item editor each password can have its own rules (length, character sets), which the item keeps for the next new password. SSH Key items can generate a new Ed25519 key pair (OpenSSH format). |
+| 🎲 **Password generator** | Random passwords, memorable passphrases (EFF wordlist) and PINs with entropy and strength estimates (zxcvbn). In the item editor each password can have its own rules (length, character sets), which the item keeps for the next new password. SSH Key items can generate a new key pair (OpenSSH format): 4096-bit RSA, or Ed25519. |
 | 🔄 **Sync** | Offline-first; automatic sync with conflict resolution (no password is ever lost – the losing version goes into the password history). |
 | 🧩 **Browser extension** | Chrome, Edge, Brave and Firefox: suggestions for the current site, one-click fill of username, password and one-time code. Connected to the desktop app it also signs you in for AI agents ([details](docs/EXTENSION.md)). |
 | 🖼️ **Website icons** | Logins show their website's icon, fetched by the apps straight from the website (no icon service in between) and synced end-to-end encrypted with the login. |
@@ -244,7 +244,7 @@ Windows, Linux, BSD, iOS, het web en je browser.
   onbeveiligde websites, verlopen passen en (optioneel) gelekte wachtwoorden
   via Have I Been Pwned.
 - **Wachtwoordgenerator** voor willekeurige wachtwoorden, wachtwoordzinnen en
-  pincodes, en nieuwe Ed25519-SSH-sleutels in SSH-sleutel-items.
+  pincodes, en nieuwe SSH-sleutels (RSA van 4096 bits of Ed25519) in SSH-sleutel-items.
 - **Synchronisatie** tussen al je apparaten via je eigen server, ook offline
   bruikbaar.
 - **Browserextensie** (Chrome, Edge, Brave, Firefox) die inloggegevens en

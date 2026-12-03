@@ -52,6 +52,9 @@ pub struct AddArgs {
     category: String,
     #[arg(long)]
     vault: Option<String>,
+    /// With `--generate` on an SSH Key item: `rsa` (4096 bits, the default) or `ed25519`.
+    #[arg(long, value_name = "KIND")]
+    key_type: Option<String>,
     #[command(flatten)]
     opts: ItemOpts,
 }
@@ -320,6 +323,16 @@ pub fn add(ctx: &Ctx, args: AddArgs) -> Result<()> {
             Category::ALL.iter().map(|c| c.id()).collect::<Vec<_>>().join(", ")
         )
     })?;
+    let key_kind = match &args.key_type {
+        Some(kind) => Some(
+            twosecret_core::ssh::KeyKind::parse(kind)
+                .ok_or_else(|| anyhow!("unknown key type '{kind}': use rsa or ed25519"))?,
+        ),
+        None => None,
+    };
+    if key_kind.is_some() && !(category == Category::SshKey && args.opts.generate) {
+        bail!("--key-type only goes with --generate on an ssh_key item");
+    }
     let mut session = ctx.unlock()?;
     let vault = match &args.vault {
         Some(v) => session.find_vault(v)?.id,
@@ -331,7 +344,7 @@ pub fn add(ctx: &Ctx, args: AddArgs) -> Result<()> {
         // `--generate` creates a key pair for SSH Key items.
         opts.generate = false;
         let comment = opts.title.clone().unwrap_or_else(|| session.account().email.clone());
-        twosecret_core::ssh::fill_item(&mut item, &comment)?;
+        twosecret_core::ssh::fill_item(&mut item, &comment, key_kind.unwrap_or(twosecret_core::ssh::KeyKind::Rsa))?;
     }
     apply_opts(&mut item, &opts)?;
     if item.title.trim().is_empty() && item.urls.is_empty() {
