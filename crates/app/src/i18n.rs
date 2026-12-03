@@ -609,6 +609,8 @@ static TABLE: &[Entry] = &[
     ("err.folder_not_found", "The vault's folder was not found", "De map van de kluis is niet gevonden"),
     ("err.folder_other_account", "This vault folder belongs to another 2Secret account", "Deze kluismap hoort bij een ander 2Secret-account"),
     ("err.vault_shared", "A shared vault stays on the sync server: stop sharing it first", "Een gedeelde kluis blijft op de syncserver: stop eerst met delen"),
+    ("err.needs_update", "{who} has to update 2Secret first. That account has no post-quantum key yet, and 2Secret no longer shares with X25519 alone.", "{who} moet eerst 2Secret bijwerken. Dat account heeft nog geen post-quantum-sleutel, en 2Secret deelt niet meer met alleen X25519."),
+    ("err.other_account", "The other account", "Het andere account"),
     ("share.explain", "People need a 2Secret account on the same server. The vault key is encrypted to their public key – compare the fingerprint with them to be sure.", "Mensen hebben een 2Secret-account op dezelfde server nodig. De kluissleutel wordt versleuteld met hun publieke sleutel – vergelijk de vingerafdruk met hen voor zekerheid."),
     ("share.needs_server", "Sharing requires a sync server. Connect your account to a server first.", "Delen vereist een synchronisatieserver. Verbind je account eerst met een server."),
     ("share.shared_with", "Shared with", "Gedeeld met"),
