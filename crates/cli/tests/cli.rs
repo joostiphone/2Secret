@@ -122,17 +122,27 @@ fn local_workflow() {
     cli(&home).args(["list", "--vault", "work"]).assert().success().stdout(predicate::str::contains("Visa"));
     cli(&home).args(["vault", "list"]).assert().success().stdout(predicate::str::contains("Work"));
 
-    // SSH keys can be generated.
+    // SSH keys can be generated: 4096-bit RSA by default, Ed25519 on request.
     cli(&home)
         .args(["add", "ssh_key", "--title", "deploy", "--generate"])
         .assert()
         .success()
-        .stdout(predicate::str::starts_with("ssh-ed25519 "));
+        .stdout(predicate::str::starts_with("ssh-rsa "));
     cli(&home)
         .args(["read", "2s://deploy/private_key"])
         .assert()
         .success()
         .stdout(predicate::str::contains("BEGIN OPENSSH PRIVATE KEY"));
+    cli(&home)
+        .args(["add", "ssh_key", "--title", "git", "--generate", "--key-type", "ed25519"])
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with("ssh-ed25519 "));
+    cli(&home)
+        .args(["add", "ssh_key", "--title", "nope", "--key-type", "ed25519"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--key-type only goes with --generate"));
 
     // Wrong password is refused.
     cli(&home)
@@ -174,7 +184,7 @@ fn local_workflow() {
         .write_stdin("export-pass\n")
         .assert()
         .success()
-        .stderr(predicate::str::contains("Imported 3 of 3"));
+        .stderr(predicate::str::contains("Imported 4 of 4"));
     cli(&home2).args(["read", "2s://GitHub/password"]).assert().success().stdout("a-new-password-42\n");
 
     // run: references in the environment are resolved for the child only.

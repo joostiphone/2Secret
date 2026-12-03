@@ -113,22 +113,27 @@ pub fn ItemEditor() -> Element {
                     }
                     div { class: "add-field-row",
                         if item.category == Category::SshKey && item.value("private_key").is_none_or(|v| v.trim().is_empty()) {
-                            button { class: "btn small primary",
-                                onclick: move |_| {
-                                    let mut failed = None;
-                                    draft_mut(|d| {
-                                        let comment = if d.item.title.trim().is_empty() { "2secret".to_string() } else { d.item.title.clone() };
-                                        if let Err(e) = twosecret_core::ssh::fill_item(&mut d.item, &comment) {
-                                            failed = Some(e.to_string());
+                            for (kind , label , class) in [
+                                (twosecret_core::ssh::KeyKind::Rsa, "edit.generate_ssh_rsa", "btn small primary"),
+                                (twosecret_core::ssh::KeyKind::Ed25519, "edit.generate_ssh_ed25519", "btn small"),
+                            ] {
+                                button { key: "{label}", class,
+                                    onclick: move |_| {
+                                        let mut failed = None;
+                                        draft_mut(|d| {
+                                            let comment = if d.item.title.trim().is_empty() { "2secret".to_string() } else { d.item.title.clone() };
+                                            if let Err(e) = twosecret_core::ssh::fill_item(&mut d.item, &comment, kind) {
+                                                failed = Some(e.to_string());
+                                            }
+                                        });
+                                        match failed {
+                                            Some(e) => toast_err(&e),
+                                            None => field_rev += 1,
                                         }
-                                    });
-                                    match failed {
-                                        Some(e) => toast_err(&e),
-                                        None => field_rev += 1,
-                                    }
-                                },
-                                Icon { name: "key", size: 14 }
-                                {t("edit.generate_ssh")}
+                                    },
+                                    Icon { name: "key", size: 14 }
+                                    {t(label)}
+                                }
                             }
                         }
                         ScanCodeButton {

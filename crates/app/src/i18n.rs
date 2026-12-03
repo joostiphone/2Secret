@@ -367,10 +367,11 @@ static TABLE: &[Entry] = &[
     ("edit.totp_hint", "otpauth://… or setup key", "otpauth://… of instelsleutel"),
     ("edit.attach_hint", "Files up to 5 MB are encrypted and stored with the item.", "Bestanden tot 5 MB worden versleuteld en bij het item opgeslagen."),
     ("edit.err_title", "Give the item a title.", "Geef het item een titel."),
-    ("edit.generate_ssh", "Generate Ed25519 key", "Ed25519-sleutel genereren"),
-    ("ssh.rsa_tip", "This is an RSA key. Ed25519 keys are smaller and faster, and a new way to factor large numbers, which would break RSA, does not affect them. Make an Ed25519 key, put its public key on your servers in place of this one, and delete this item once nothing uses it anymore.", "Dit is een RSA-sleutel. Ed25519-sleutels zijn kleiner en sneller, en een nieuwe manier om grote getallen te ontbinden, die RSA zou breken, raakt ze niet. Maak een Ed25519-sleutel, zet de publieke sleutel op je servers in plaats van deze, en verwijder dit item zodra niets het meer gebruikt."),
-    ("ssh.make_ed25519", "Make an Ed25519 key", "Ed25519-sleutel maken"),
-    ("ssh.made_ed25519", "Ed25519 key made: put its public key on your servers", "Ed25519-sleutel gemaakt: zet de publieke sleutel op je servers"),
+    ("edit.generate_ssh_rsa", "Generate RSA key (4096 bits)", "RSA-sleutel genereren (4096 bits)"),
+    ("edit.generate_ssh_ed25519", "Ed25519 key", "Ed25519-sleutel"),
+    ("ssh.small_rsa_tip", "This RSA key has fewer than 3072 bits, which is no longer advised. Make a 4096-bit RSA key, put its public key on your servers in place of this one, and delete this item once nothing uses it anymore.", "Deze RSA-sleutel heeft minder dan 3072 bits, en dat wordt niet meer aangeraden. Maak een RSA-sleutel van 4096 bits, zet de publieke sleutel op je servers in plaats van deze, en verwijder dit item zodra niets het meer gebruikt."),
+    ("ssh.make_rsa", "Make a 4096-bit RSA key", "RSA-sleutel van 4096 bits maken"),
+    ("ssh.made_rsa", "RSA key made: put its public key on your servers", "RSA-sleutel gemaakt: zet de publieke sleutel op je servers"),
 
     // Fields
     ("field.username", "username", "gebruikersnaam"),
