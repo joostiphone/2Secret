@@ -1,4 +1,5 @@
-Post-quantum verbindingen, en een tip voor oudere SSH-sleutels.
+Sterkere passkeys en SSH-sleutels, en delen alleen nog post-quantum.
 
-- 2Secret maakt nu verbinding met de server via X25519MLKEM768, een sleuteluitwisseling die een toekomstige quantumcomputer niet kan breken, net als Safari en Chrome. Je kluis was al end-to-end versleuteld.
-- Een SSH-sleutel-item met een RSA-sleutel stelt voor er met één tik een Ed25519-sleutel voor in de plaats te maken. De RSA-sleutel blijft staan tot je hem verwijdert.
+- Een nieuwe passkey krijgt het sterkste algoritme dat de website accepteert: ML-DSA (post-quantum), dan RSA, dan ES256. Bestaande passkeys blijven zoals ze zijn. Automatisch invullen logt vanaf iOS 26 in met ML-DSA-passkeys.
+- SSH: 2Secret maakt nu RSA-sleutels van 4096 bits, en de tip verschijnt alleen nog bij RSA-sleutels van minder dan 3072 bits.
+- Gedeelde kluizen en noodtoegang gebruiken altijd post-quantum versleuteling: wie sinds 2Secret 1.0 nooit heeft bijgewerkt, moet eerst bijwerken.

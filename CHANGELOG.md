@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.18.0
+
+Measures after the NSA advisory of December 2026 to move to post-quantum
+cryptography now, which lists EdDSA and elliptic curves other than P-384 and
+P-521 (so X25519, Ed25519 and P-256) for replacement, with RSA of 3072 bits or
+more and P-384 as the stopgap.
+
+- Passkeys: a new passkey gets the strongest algorithm the website accepts,
+  in this order: ML-DSA-65, ML-DSA-87, ML-DSA-44 (FIPS 204), RS256 with a
+  3072-bit key, then ES256 (also when the website lists nothing). EdDSA is
+  never used. Existing passkeys keep their algorithm. Passkeys made through
+  Windows stay RS256 or ES256 (Windows defines no ML-DSA). AutoFill on
+  iPhone, iPad and Mac signs in with RS256 passkeys, and with ML-DSA-65 and
+  ML-DSA-87 passkeys from iOS and macOS 26. Bitwarden import takes the
+  algorithm from the key; the 2Secret export keeps it. Older 2Secret versions
+  keep RSA and ML-DSA passkeys but cannot sign in with them: update every
+  device.
+- Agents elsewhere sign every request with ML-DSA-65 next to Ed25519, and the
+  apps only take a request when both signatures are valid. The ML-DSA key
+  travels in the sealed pairing proof and the encrypted record, never to the
+  server, so servers need no update. Agents paired before have to pair again:
+  their requests are refused, the agent is told so (`-32010`), and the owner
+  sees it under Settings → Agents elsewhere.
+- Shared vaults and emergency access only seal vault keys to X25519 and
+  ML-KEM-768 together. An account without an ML-KEM key (created with 1.0 and
+  never updated) is refused until it updates, instead of getting a key sealed
+  to X25519 alone. This also stops a server from leaving out someone's ML-KEM
+  key to get such a key. Keys sealed to X25519 alone by earlier versions still
+  open, and the next replacement of the vault key seals them hybrid.
+- SSH: the tip from 1.17.0 turns around. It now only shows for RSA keys under
+  3072 bits and makes a new 4096-bit RSA key. Generating an SSH key makes a
+  4096-bit RSA key by default, with Ed25519 as a second choice
+  (`2secret add ssh_key --generate`, `--key-type ed25519`).
+- The SSH agent signs with RSA keys with a random blinding factor, against
+  timing side channels such as Marvin (RUSTSEC-2023-0071). The signatures are
+  the same.
+- pin-project-lite 0.2.19 (earlier versions were yanked).
+
 ## 1.17.0
 
 - Post-quantum connections: the apps, the command line and the agent make

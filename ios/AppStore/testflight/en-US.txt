@@ -1,13 +1,16 @@
-2Secret 1.17.0
+2Secret 1.18.0
 
 WHAT'S NEW
-- Post-quantum connections: 2Secret now talks to the server with X25519MLKEM768, a key exchange that a future quantum computer can't break, as Safari and Chrome do. Your vault was already end-to-end encrypted; now the connection is ready for quantum computers too.
-- SSH keys: an SSH Key item with an RSA key shows a tip, with a button that makes an Ed25519 key in a new item. The RSA item stays until you delete it.
-- Under the hood: sharing refuses forged keys of small order.
+After the NSA's advice to move to post-quantum cryptography now:
+- Passkeys: a new passkey gets the strongest algorithm the website accepts: ML-DSA (post-quantum), then RSA, then ES256. Existing passkeys stay as they are. AutoFill signs in with RSA passkeys, and with ML-DSA passkeys from iOS 26.
+- SSH keys: the tip now only shows for RSA keys under 3072 bits and makes a new 4096-bit RSA key. "Generate" makes a 4096-bit RSA key; Ed25519 is the second button.
+- Sharing and emergency access only use X25519 together with ML-KEM. Someone whose account has never been updated since 2Secret 1.0 has to update first.
+- Agents elsewhere sign every request with ML-DSA-65 as well as Ed25519. Agents you paired before have to be paired again.
 
 PLEASE TEST
-1. Sign in and sync with your other devices as usual: this version uses a new TLS library for every connection. Also check that website icons appear and that the breach check (Have I Been Pwned) works.
-2. Add an SSH Key item and paste a public key starting with "ssh-rsa " into its public key field. The item should show the tip; tap "Make an Ed25519 key" and check the new item.
-3. As always: AutoFill in Safari with Face ID or Touch ID, and opening the website of an item.
+1. Make a new passkey on a website (for example webauthn.io) in the 2Secret app or extension on another device, then sign in with it through AutoFill on this device. Check the passkey works on iOS 26 and on an older iOS if you have one.
+2. Sign in with a passkey you made before this version: it should work as before.
+3. Add an SSH Key item and tap "Generate RSA key (4096 bits)", and also try "Ed25519 key". An item with a 2048-bit RSA key should show the tip; one with a 4096-bit key should not.
+4. Share a vault with someone and check that they can open it.
 
 Found something? Take a screenshot and share it as beta feedback, or send feedback from the TestFlight app.
