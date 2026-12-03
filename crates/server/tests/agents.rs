@@ -142,6 +142,10 @@ async fn pair(app: &App, owner: &Owner, name: &str) -> (PairingCode, RemoteKeys)
 
     let proof = agent_remote::seal_proof(&code, &account, &keys, name, "1.0", Some("build-1")).unwrap();
     let req = PairAgentRequest { token: code.token(), keys: keys.public(), proof };
+    // The ML-DSA-65 key travels only inside the sealed proof: the server
+    // keeps and checks the three keys it always did.
+    let body = serde_json::to_string(&req).unwrap();
+    assert!(!body.contains(&keys.ml_dsa_public().to_b64()[..64]), "the server never sees the ML-DSA key");
     let resp = app.clone().oneshot(agent(&keys, "POST", "/api/v1/agent/pair", Some(&req))).await.unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
     let answer: PairAgentResponse = read(resp).await;
@@ -166,7 +170,8 @@ async fn confirm(app: &App, owner: &Owner, code: &PairingCode, keys: &RemoteKeys
         name: proof.name.clone(),
         version: proof.version.clone(),
         keys: dto.keys.clone(),
-        fingerprint: dto.keys.fingerprint().unwrap(),
+        ml_dsa: proof.ml_dsa.clone(),
+        fingerprint: proof.fingerprint().unwrap(),
         paired_at: now(),
         device: proof.device.clone(),
         paired_on: Some("MacBook".into()),
@@ -239,7 +244,8 @@ async fn pair_confirm_ask_answer() {
     assert_eq!(open.len(), 1);
     assert_eq!(open[0].id, sealed.id);
     assert_eq!(open[0].agent_id, keys.agent_id());
-    let verified = record.keys.verify().unwrap();
+    let verified = record.pinned().unwrap();
+    assert!(!verified.must_pair_again(), "the record pins the ML-DSA-65 key");
     let request =
         agent_remote::open_request(alice.session.keyset(), &verified, &open[0].id, &open[0].request, now()).unwrap();
     assert_eq!(request.method, "read");

@@ -11,9 +11,11 @@
 //! agent in 2Secret, where the same fingerprint is shown.
 //!
 //! [`RemoteBackend`] is the third backend of the MCP server, next to the
-//! local app and the standalone vault: every tool call becomes a signed,
-//! sealed request; the owner answers in any unlocked 2Secret; the answer
-//! comes back encrypted with the reply key from the request. `fill_login`
+//! local app and the standalone vault: every tool call becomes a request
+//! signed with Ed25519 and ML-DSA-65 and sealed to the account; the owner
+//! answers in any unlocked 2Secret; the answer comes back encrypted with the
+//! reply key from the request. A pairing made before agents signed with
+//! ML-DSA-65 is refused by 2Secret and has to be made again. `fill_login`
 //! is done here, through the browser's debugging port ([`crate::cdp`]):
 //! the login never reaches the model.
 
@@ -26,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use twosecret_client::{AgentClient, Client};
 use twosecret_core::agent::{AgentError, FillCommand, FillOutcome, FillResult};
-use twosecret_core::agent_remote::{self, PairingCode, RemoteKeys, MAX_WAIT_SECONDS, REQUEST_SECONDS};
+use twosecret_core::agent_remote::{self, PairingCode, PinnedKeys, RemoteKeys, MAX_WAIT_SECONDS, REQUEST_SECONDS};
 use twosecret_core::api::{AgentRequestState, PairAgentRequest, PostAgentRequest};
 use twosecret_core::crypto::AccountPublicKeys;
 use twosecret_core::util::{b64, now, unb64, url_host};
@@ -66,6 +68,10 @@ struct Stored {
     account: StoredAccount,
     /// The 32-byte root of the agent's keys (base64).
     root: String,
+    /// The pairing sent the agent's ML-DSA-65 key to the account; missing
+    /// in a pairing made before agents signed with it.
+    #[serde(default)]
+    ml_dsa: bool,
 }
 
 /// A pairing with an account: what `remote-<name>.json` holds.
@@ -76,6 +82,10 @@ pub struct Pairing {
     pub agent_id: String,
     pub account: AccountPublicKeys,
     pub account_fingerprint: String,
+    /// The pairing sent the agent's ML-DSA-65 key along. Without it (a
+    /// pairing made before agents signed every request with ML-DSA-65 as
+    /// well), 2Secret refuses the agent: see [`Pairing::must_pair_again`].
+    pub ml_dsa: bool,
     root: Zeroizing<[u8; 32]>,
 }
 
@@ -140,6 +150,7 @@ impl Pairing {
             agent_id: stored.agent_id,
             account_fingerprint: stored.account.fingerprint,
             account,
+            ml_dsa: stored.ml_dsa,
             root: Zeroizing::new(root),
         })
     }
@@ -162,6 +173,7 @@ impl Pairing {
                 fingerprint: self.account_fingerprint.clone(),
             },
             root: b64(&*self.root),
+            ml_dsa: self.ml_dsa,
         };
         let json = Zeroizing::new(serde_json::to_string_pretty(&stored)?);
         write_private(&Self::path(home, &self.name), json.as_bytes())
@@ -171,9 +183,22 @@ impl Pairing {
         RemoteKeys::from_root(*self.root)
     }
 
-    /// The agent's fingerprint, as 2Secret shows it when confirming.
+    /// The agent's fingerprint, as 2Secret shows it when confirming: over
+    /// all four public keys; for a pairing from before, over the three it
+    /// sent then.
     pub fn fingerprint(&self) -> String {
-        self.keys().fingerprint()
+        let keys = self.keys();
+        match self.ml_dsa {
+            true => keys.fingerprint(),
+            false => PinnedKeys { keys: keys.verified(), ml_dsa: None }.fingerprint(),
+        }
+    }
+
+    /// Made before agents signed every request with ML-DSA-65 as well as
+    /// Ed25519: 2Secret refuses every request of it, so it has to be made
+    /// again.
+    pub fn must_pair_again(&self) -> bool {
+        !self.ml_dsa
     }
 
     pub fn client(&self) -> AgentClient {
@@ -215,6 +240,9 @@ pub enum RemoteError {
     Revoked,
     /// The owner has not confirmed the agent yet.
     NotConfirmed,
+    /// The pairing was made before agents signed with ML-DSA-65; 2Secret
+    /// refuses it.
+    PairAgain,
     /// The owner said no.
     Denied,
     /// Nobody answered before the request expired.
@@ -254,6 +282,7 @@ impl fmt::Display for RemoteError {
                 "the owner has not confirmed this agent in 2Secret yet (Settings → Agents elsewhere). The pairing \
                  dialog there shows the fingerprint of this agent (see 2secret agent status)."
             ),
+            RemoteError::PairAgain => f.write_str(PAIR_AGAIN),
             RemoteError::Denied => write!(f, "The user did not allow this in 2Secret."),
             RemoteError::Timeout => write!(
                 f,
@@ -314,6 +343,12 @@ fn server_error(e: twosecret_client::Error) -> RemoteError {
     }
 }
 
+/// Why 2Secret refuses a pairing made before agents signed with ML-DSA-65.
+const PAIR_AGAIN: &str = "2Secret refuses this agent: it was paired before 2Secret required agents elsewhere to sign \
+    every request with ML-DSA-65 (post-quantum) as well as Ed25519. Pair it again: in an up-to-date 2Secret, \
+    Settings → Agents elsewhere, revoke the old agent and choose Pair an agent, then run `2secret agent pair <code>` \
+    here (with an up-to-date 2Secret on this computer too).";
+
 /// A message for the model about an error the owner's 2Secret returned.
 pub fn rpc_text(e: &AgentError) -> String {
     match e.code {
@@ -324,6 +359,7 @@ pub fn rpc_text(e: &AgentError) -> String {
         AgentError::NOT_CONFIRMED => {
             "The owner has not confirmed this agent in 2Secret yet (Settings → Agents elsewhere).".to_string()
         }
+        AgentError::PAIR_AGAIN => PAIR_AGAIN.to_string(),
         _ => e.message.clone(),
     }
 }
@@ -369,6 +405,7 @@ pub fn pair(home: &Path, name: &str, code: &PairingCode, version: &str) -> Resul
         agent_id: answer.agent_id.clone(),
         account_fingerprint: account.fingerprint(),
         account,
+        ml_dsa: true,
         root: Zeroizing::new(root),
     };
     pairing.save(home)?;
@@ -406,10 +443,15 @@ impl RemoteBackend {
         Ok(self.connected.as_ref().expect("connected"))
     }
 
-    /// One request through the relay: sealed, posted, waited for, opened.
+    /// One request through the relay: signed, sealed, posted, waited for,
+    /// opened.
     pub fn request(&mut self, method: &str, params: Value) -> Result<Value, RemoteError> {
         self.connect()?;
         let (pairing, client) = self.connected.as_ref().expect("connected");
+        // 2Secret would refuse it; no need to ask the server and wait.
+        if pairing.must_pair_again() {
+            return Err(RemoteError::PairAgain);
+        }
         let sealed = agent_remote::seal_request(client.keys(), &pairing.account, method, params, now())?;
         let post = PostAgentRequest { id: sealed.id.clone(), request: sealed.request.clone() };
         let answer = self.rt.block_on(async {
@@ -434,7 +476,10 @@ impl RemoteBackend {
             }
         })?;
         let result = agent_remote::open_answer(&sealed.reply_key, &sealed.id, &answer)?;
-        result.map_err(RemoteError::Rpc)
+        result.map_err(|e| match e.code {
+            AgentError::PAIR_AGAIN => RemoteError::PairAgain,
+            _ => RemoteError::Rpc(e),
+        })
     }
 
     /// The owner allowed a fill: the app sent the login; fill it into the
@@ -473,6 +518,7 @@ impl RemoteBackend {
                 "agent_id": pairing.agent_id,
                 "fingerprint": pairing.fingerprint(),
                 "account_fingerprint": pairing.account_fingerprint,
+                "pair_again": pairing.must_pair_again(),
                 "cdp": browser,
             }),
             Err(e) => json!({ "mode": "remote", "paired": false, "error": e.to_string(), "cdp": browser }),
@@ -519,6 +565,7 @@ mod tests {
             agent_id: keys.agent_id(),
             account_fingerprint: account.fingerprint(),
             account: account.clone(),
+            ml_dsa: true,
             root: Zeroizing::new(*keys.root()),
         };
         pairing.save(&home).unwrap();
@@ -526,6 +573,7 @@ mod tests {
         let back = Pairing::choose(&home, None).unwrap();
         assert_eq!(back.agent_id, keys.agent_id());
         assert_eq!(back.fingerprint(), keys.fingerprint());
+        assert!(back.ml_dsa && !back.must_pair_again());
         assert_eq!(back.account, account);
         assert_eq!(Pairing::list(&home).len(), 1);
         assert!(matches!(Pairing::choose(&home, Some("other")), Err(RemoteError::NotPaired(Some(_)))));
@@ -539,9 +587,44 @@ mod tests {
     }
 
     #[test]
+    fn a_pairing_from_before_has_to_be_made_again() {
+        let home = std::env::temp_dir().join(format!("2secret-remote-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let account = twosecret_core::crypto::Keyset::generate().public_keys();
+        let keys = RemoteKeys::generate();
+        // remote-<name>.json as 2Secret wrote it before agents signed with
+        // ML-DSA-65: no "ml_dsa".
+        let old = json!({
+            "version": 1, "server": "http://127.0.0.1:9", "name": "Old", "agent_id": keys.agent_id(),
+            "account": { "x25519": account.x25519.to_b64(), "ml_kem": account.ml_kem.as_ref().unwrap().to_b64(),
+                         "fingerprint": account.fingerprint() },
+            "root": b64(keys.root()),
+        });
+        std::fs::write(Pairing::path(&home, "Old"), old.to_string()).unwrap();
+        let pairing = Pairing::choose(&home, None).unwrap();
+        assert!(pairing.must_pair_again());
+        // The fingerprint 2Secret showed when it was confirmed: three keys.
+        assert_eq!(pairing.fingerprint(), PinnedKeys { keys: keys.verified(), ml_dsa: None }.fingerprint());
+        assert_ne!(pairing.fingerprint(), keys.fingerprint());
+        // Refused here, before anything goes to the server (which is not
+        // even there).
+        let mut backend = RemoteBackend::new(home.clone(), None, None).unwrap();
+        let refused = backend.request("search", json!({"query": "x"})).unwrap_err();
+        assert!(matches!(refused, RemoteError::PairAgain), "{refused}");
+        assert!(refused.to_string().contains("2secret agent pair"));
+        assert_eq!(backend.status_value()["pair_again"], true);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn errors_read_well() {
         assert!(RemoteError::NotPaired(None).to_string().contains("2secret agent pair"));
         assert!(RemoteError::NoCdp.to_string().contains("--remote-debugging-port"));
         assert!(rpc_text(&AgentError::locked()).contains("locked"));
+        // The owner's 2Secret refuses a pairing from before.
+        let text = rpc_text(&AgentError::pair_again());
+        assert!(text.contains("ML-DSA-65") && text.contains("2secret agent pair"), "{text}");
+        assert_eq!(RemoteError::PairAgain.to_string(), text);
     }
 }

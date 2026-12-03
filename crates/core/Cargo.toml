@@ -25,9 +25,11 @@ url.workspace = true
 psl = "2"
 ml-kem = { version = "0.3", features = ["hazmat", "zeroize"] }
 # The post-quantum signature on update.json next to Ed25519 (update.rs,
-# examples/update-signing.rs). Keys come from our own randomness, so not its
-# "getrandom" feature (which needs more set-up for the web vault).
-ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "pkcs8"] }
+# examples/update-signing.rs), and the second signature of an agent elsewhere
+# (agent_remote.rs). Keys come from our own randomness, so not its
+# "getrandom" feature (which needs more set-up for the web vault); "zeroize"
+# wipes an agent's signing key from memory when it is dropped.
+ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "pkcs8", "zeroize"] }
 chacha20poly1305 = "0.10"
 argon2 = { version = "0.5", features = ["zeroize"] }
 hkdf = "0.12"

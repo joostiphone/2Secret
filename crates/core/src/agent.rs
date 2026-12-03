@@ -81,6 +81,9 @@ impl AgentError {
     pub const FILL_FAILED: i64 = -32008;
     /// An agent elsewhere that paired but was not confirmed by the owner yet.
     pub const NOT_CONFIRMED: i64 = -32009;
+    /// An agent elsewhere paired before agents signed every request with
+    /// ML-DSA-65 as well as Ed25519: refused until it pairs again.
+    pub const PAIR_AGAIN: i64 = -32010;
     pub const METHOD_NOT_FOUND: i64 = -32601;
     pub const INVALID_PARAMS: i64 = -32602;
     pub const INTERNAL: i64 = -32603;
@@ -105,6 +108,17 @@ impl AgentError {
         Self::new(
             Self::NOT_CONFIRMED,
             "the owner has not confirmed this agent yet: in 2Secret, Settings → Agents elsewhere",
+        )
+    }
+    /// An agent elsewhere paired before agents signed with ML-DSA-65: the
+    /// owner's 2Secret refuses its requests. Agents from before show the
+    /// message as it is, so it says what to do.
+    pub fn pair_again() -> Self {
+        Self::new(
+            Self::PAIR_AGAIN,
+            "2Secret refuses this agent: it was paired before 2Secret required a post-quantum (ML-DSA-65) signature \
+             on every request of an agent elsewhere. Update 2Secret on this computer and pair again \
+             (2secret agent pair); the owner revokes the old pairing under Settings → Agents elsewhere.",
         )
     }
     /// An agent elsewhere the owner revoked; it has to pair again.
