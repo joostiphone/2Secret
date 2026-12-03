@@ -1,6 +1,9 @@
 // End-to-end test of passkeys in the browser extension: a page on
 // http://localhost registers a passkey and signs in with it through 2Secret,
-// and checks the signature itself with WebCrypto.
+// and checks the signature itself with WebCrypto: RS256 when it accepts
+// ES256 and RS256, ES256 when it accepts only that, and ML-DSA-65 when it
+// lists that too (WebCrypto has no ML-DSA here, so that signature is only
+// checked for its size; the Rust tests verify it).
 //
 //   ./extension/build.sh && xvfb-run node extension/tests/passkeys.js
 //
@@ -67,17 +70,28 @@ function check(cond, what) {
       return w;
     };
 
-    let w = await window(() => site.click('#reg'), 'Save passkey?');
-    await w.click('button:has-text("Save passkey")');
-    check((await out('REGISTER')).startsWith('REGISTERED true'), 'registration has the WebAuthn layout');
+    const registerAndSignIn = async (what, alg) => {
+      let w = await window(() => site.click('#reg'), 'Save passkey?');
+      await w.click('button:has-text("Save passkey")');
+      const registered = await out('REGISTER');
+      check(registered.startsWith('REGISTERED true') && registered.endsWith(` alg:${alg}`), `${what}: registration (${registered})`);
+      w = await window(() => site.click('#login'), 'Sign in with a passkey');
+      await w.click('.choice:has-text("alex@example.com")');
+      check((await out('SIGN')) === 'SIGNED IN true', `${what}: sign-in signature verifies with the registered key`);
+    };
 
-    w = await window(() => site.click('#login'), 'Sign in with a passkey');
-    await w.click('.choice:has-text("alex@example.com")');
-    check((await out('SIGN')) === 'SIGNED IN true', 'sign-in signature verifies with the registered key');
+    // ES256 and RS256 (the most common list): the stronger RS256.
+    await registerAndSignIn('RS256', -257);
 
-    w = await window(() => site.click('#login'), 'Sign in with a passkey');
+    let w = await window(() => site.click('#login'), 'Sign in with a passkey');
     await w.close();
     check((await out('SIGNIN ERROR')).includes('NotAllowedError'), 'closing the window cancels');
+
+    await site.goto(`http://localhost:${port}/?algs=-7`);
+    await registerAndSignIn('ES256 only', -7);
+    await site.goto(`http://localhost:${port}/?algs=-7,-257,-49`);
+    await registerAndSignIn('ML-DSA-65', -49);
+    await site.goto(`http://localhost:${port}/`);
 
     // "Another device" hands the request to the browser: here a virtual
     // security key, which then holds the new passkey.

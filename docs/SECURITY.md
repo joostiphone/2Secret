@@ -385,9 +385,41 @@ gets the account itself, its master password or its Secret Key.
 
 Passkeys (WebAuthn credentials) are stored inside items, so their private
 keys are end-to-end encrypted and synced like everything else. 2Secret acts
-as a software authenticator for *synced* passkeys: ES256 (ECDSA P-256)
-keys, "none" attestation, the backup-eligible and backed-up flags set, user
-verification by unlocking 2Secret, and a signature counter that stays 0.
+as a software authenticator for *synced* passkeys: "none" attestation, the
+backup-eligible and backed-up flags set, user verification by unlocking
+2Secret, and a signature counter that stays 0.
+
+A new passkey gets the strongest algorithm the website accepts. 2Secret goes
+through its own order and takes the first algorithm the website lists in
+`pubKeyCredParams`; the website's order does not count:
+
+1. ML-DSA-65 (COSE -49), ML-DSA-87 (-50), ML-DSA-44 (-48): FIPS 204
+   ML-DSA, pure mode with an empty context, over authenticator data ‖ client
+   data hash. The public key is a COSE `AKP` key (kty 7, RFC 9964).
+2. RS256 (-257): RSASSA-PKCS1-v1_5 with SHA-256 and a new 3072-bit key, a
+   COSE `RSA` key (kty 3, RFC 8230).
+3. ES256 (-7): ECDSA P-256 with SHA-256, a COSE `EC2` key. Also when the
+   website lists no algorithm at all.
+
+2Secret never makes EdDSA passkeys (-8, -19). When a website lists only
+algorithms 2Secret does not make, the browser extension leaves the request to
+the browser, and Windows hears that 2Secret cannot make that passkey (Windows
+itself is limited to RS256 and ES256, see below). A passkey keeps its
+algorithm: it always signs with
+the algorithm stored with it, and existing passkeys are not changed. The
+private key is stored as PKCS #8: P-256 and RSA keys in their usual PKCS #8
+form, ML-DSA keys in the seed form of RFC 9881 (only the 32-byte seed
+ξ, from which the full key is derived when signing). The seed form is the
+smallest, is what Apple's CryptoKit reads, and cannot hold an expanded key
+that does not match its seed. RSA signatures use blinding, and ML-DSA
+signatures the hedged (randomized) variant.
+
+AutoFill on iOS and macOS signs in with ES256 and RS256 passkeys, and with
+ML-DSA-65 and ML-DSA-87 passkeys from iOS 26 and macOS 26 (CryptoKit has no
+ML-DSA-44); otherwise it says it cannot use the passkey there. An older
+version of 2Secret syncs and shows RSA and ML-DSA passkeys like any other and
+keeps them unchanged, but cannot sign in with them: it reads every private
+key as P-256 and reports a damaged passkey.
 
 In the browser extension, a small script in top-level `https` pages wraps
 `navigator.credentials.create()` and `.get()`. It reads nothing from the
@@ -433,10 +465,14 @@ sign in with them, through Windows' plugin authenticator API
   2Secret is locked, it asks to unlock first, which is the user
   verification. When it was unlocked already, Windows Hello confirms the
   person (`WebAuthNPluginPerformUserVerification`) before 2Secret answers.
-- The answer comes from the same software authenticator as above (ES256,
-  "none" attestation, the same flags), over the client data hash Windows
-  passed on, and Windows encodes it. A new passkey is saved in the vault
-  before Windows gets the answer.
+- The answer comes from the same software authenticator as above ("none"
+  attestation, the same flags), over the client data hash Windows passed
+  on, and Windows encodes it. A new passkey is saved in the vault before
+  Windows gets the answer. Windows' passkey API (`webauthn.h`) names only
+  ECDSA and RSA algorithms, so a passkey made through Windows is RS256 when
+  the website accepts it and ES256 otherwise, never ML-DSA; 2Secret tells
+  Windows the same in its authenticator information. Signing in through
+  Windows uses the passkey's own algorithm, whichever it is.
 - So Windows can offer them (in its passkey list and in autofill), 2Secret
   gives Windows the website, user name, display name, user handle and
   credential id of each passkey in the vault, never a private key. Windows
@@ -446,7 +482,10 @@ sign in with them, through Windows' plugin authenticator API
 - Windows asks whether 2Secret is locked (`GetLockStatus`) and may cancel a
   request (`CancelOperation`), which closes 2Secret's question.
 
-Passkeys can be imported from Bitwarden JSON exports. `2secret get --json`
+Passkeys can be imported from Bitwarden JSON exports. 2Secret takes the
+algorithm from the private key itself (P-256, RSA of at least 2048 bits, or
+ML-DSA in the seed form), not from Bitwarden's `keyAlgorithm` field, and
+skips a passkey with any other key, with a warning. `2secret get --json`
 leaves passkey private keys out unless `--reveal` is given.
 
 ## Sync and conflicts
@@ -761,7 +800,9 @@ third-party connection allowed is the optional Have I Been Pwned range API.
 
 Encrypted backups use a password-only envelope: Argon2id (default parameters)
 + XChaCha20-Poly1305. Plain JSON/CSV exports contain secrets in clear text and
-the apps warn about this.
+the apps warn about this. The 2Secret JSON exports (encrypted or not) keep
+passkeys with their algorithm; CSV has no column for passkeys and leaves them
+out.
 
 ## Known limitations
 

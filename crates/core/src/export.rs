@@ -46,7 +46,9 @@ impl ExportData {
     }
 
     /// CSV with the most common columns (compatible with most password
-    /// managers' CSV importers). **Contains secrets in clear text.**
+    /// managers' CSV importers). **Contains secrets in clear text.** It has
+    /// no column for passkeys, so they are left out; the 2Secret JSON
+    /// exports keep them, with their algorithm.
     pub fn to_csv(&self) -> Result<String> {
         let mut w = csv::Writer::from_writer(Vec::new());
         w.write_record([

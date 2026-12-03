@@ -1078,6 +1078,77 @@ mod tests {
         assert!(crate::passkey::assert(p, "https://github.com", &options).is_ok());
     }
 
+    /// RS256 and ML-DSA keys in a Bitwarden export are taken by their PKCS #8
+    /// algorithm, whatever `keyAlgorithm` says; others give a warning.
+    #[test]
+    fn bitwarden_rsa_and_ml_dsa_passkeys() {
+        use crate::passkey::{ML_DSA_65, ML_DSA_87, RS256};
+        use crate::util::b64url;
+        use rsa::pkcs8::EncodePrivateKey;
+        let rsa = rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap().to_pkcs8_der().unwrap();
+        let ml_dsa_65 = ml_dsa::pkcs8::EncodePrivateKey::to_pkcs8_der(
+            &ml_dsa::SigningKey::<ml_dsa::MlDsa65>::from_seed(&[3u8; 32].into()),
+        )
+        .unwrap();
+        let ml_dsa_87 = ml_dsa::pkcs8::EncodePrivateKey::to_pkcs8_der(
+            &ml_dsa::SigningKey::<ml_dsa::MlDsa87>::from_seed(&[4u8; 32].into()),
+        )
+        .unwrap();
+        let small_rsa = rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 1024).unwrap().to_pkcs8_der().unwrap();
+        let credential = |id: &str, algorithm: &str, key: &[u8]| {
+            format!(
+                r#"{{"credentialId":"b64.{id}","keyType":"public-key","keyAlgorithm":"{algorithm}","keyValue":"{}","rpId":"example.com","userHandle":"{}","userName":"{id}"}}"#,
+                b64url(key),
+                b64url(id.as_bytes()),
+            )
+        };
+        let json = format!(
+            r#"{{"encrypted":false,"items":[{{"type":1,"name":"Example","login":{{"username":"u","fido2Credentials":[{},{},{},{}]}}}}]}}"#,
+            credential("AAEC", "RSA", rsa.as_bytes()),
+            credential("AwQF", "ML-DSA-65", ml_dsa_65.as_bytes()),
+            credential("BgcI", "", ml_dsa_87.as_bytes()),
+            credential("CQoL", "RSA", small_rsa.as_bytes()),
+        );
+        let r = import(json.as_bytes(), ImportFormat::BitwardenJson, None).unwrap();
+        let item = &r.vaults[0].items[0];
+        let algorithms: Vec<i64> = item.passkeys.iter().map(|p| p.algorithm).collect();
+        assert_eq!(algorithms, [RS256, ML_DSA_65, ML_DSA_87]);
+        assert_eq!(r.warnings.len(), 1, "RSA below 2048 bits: {:?}", r.warnings);
+        let options =
+            crate::passkey::RequestOptions { rp_id: None, challenge: b64url(&[5u8; 32]), allow_credentials: vec![] };
+        for p in &item.passkeys {
+            assert!(crate::passkey::assert(p, "https://example.com", &options).is_ok(), "{}", p.algorithm);
+        }
+    }
+
+    /// A 2Secret export keeps each passkey's key type.
+    #[test]
+    fn export_keeps_passkey_algorithms() {
+        use crate::passkey::{self, CreationOptions, ML_DSA_65, RS256};
+        let (mut s, _) = new_session();
+        let v = s.default_vault_id().unwrap();
+        for (user, algorithms) in [("rs", vec![passkey::ES256, RS256]), ("pq", vec![ML_DSA_65, RS256])] {
+            let options = CreationOptions {
+                user_handle: crate::util::b64url(user.as_bytes()),
+                user_name: user.into(),
+                challenge: crate::util::b64url(&[1u8; 32]),
+                algorithms,
+                ..Default::default()
+            };
+            let (pk, _) = passkey::create("https://example.com", &options).unwrap();
+            s.save_passkey(&v, None, "https://example.com", pk).unwrap();
+        }
+        let json = s.export(None, false).to_json();
+        let r = import(json.as_bytes(), ImportFormat::TwoSecret, None).unwrap();
+        let mut imported: Vec<(String, i64)> = r.vaults[0]
+            .items
+            .iter()
+            .flat_map(|i| i.passkeys.iter().map(|p| (p.user_name.clone(), p.algorithm)))
+            .collect();
+        imported.sort();
+        assert_eq!(imported, [("pq".to_string(), ML_DSA_65), ("rs".to_string(), RS256)]);
+    }
+
     #[test]
     fn onepux() {
         let export_data = r#"{"accounts":[{"attrs":{},"vaults":[{"attrs":{"name":"Private"},"items":[

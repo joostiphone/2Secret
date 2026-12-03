@@ -295,6 +295,9 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         do {
             let credential = try Vault.assertion(passkey, clientDataHash: clientDataHash)
             extensionContext.completeAssertionRequest(using: credential, completionHandler: nil)
+        } catch VaultError.passkey(let message) {
+            // A kind of passkey this device cannot sign with: say why.
+            show(message: message, button: L.close) { [weak self] in self?.cancelTapped() }
         } catch {
             extensionContext.cancelRequest(withError: Self.error(.failed))
         }

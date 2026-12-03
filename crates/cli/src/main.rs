@@ -278,7 +278,7 @@ pub enum ExportFormat {
     Encrypted,
     /// Unencrypted 2Secret JSON.
     Json,
-    /// Unencrypted CSV.
+    /// Unencrypted CSV, without passkeys.
     Csv,
 }
 
