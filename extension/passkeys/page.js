@@ -8,7 +8,11 @@
   if (!creds || typeof PublicKeyCredential === "undefined" || window.top !== window) return;
 
   const CHANNEL = "2secret-passkey";
-  const ES256 = -7;
+  // The key types 2Secret makes (ALGORITHMS in crates/core/src/passkey.rs):
+  // ML-DSA-65, ML-DSA-87, ML-DSA-44, RS256 and ES256. 2Secret picks the
+  // strongest one the website lists; a website that lists none of them goes
+  // to the browser.
+  const ALGORITHMS = [-49, -50, -48, -257, -7];
   const nativeCreate = creds.create.bind(creds);
   const nativeGet = creds.get.bind(creds);
 
@@ -117,7 +121,7 @@
   creds.create = async function create(options) {
     const pk = options && options.publicKey;
     const algs = pk && (pk.pubKeyCredParams || []).map((p) => p.alg);
-    if (!pk || (algs.length && !algs.includes(ES256))) return nativeCreate(options);
+    if (!pk || (algs.length && !algs.some((alg) => ALGORITHMS.includes(alg)))) return nativeCreate(options);
     let request;
     try {
       request = {
