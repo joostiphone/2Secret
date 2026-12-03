@@ -7,10 +7,16 @@
 //! (`agent_access::submit_remote`), on the desktop and on the phone. The
 //! answer goes back encrypted with the key the agent put in its request.
 //!
+//! A request is only taken when it carries the agent's Ed25519 and ML-DSA-65
+//! signatures and both verify against the keys pinned in its record. An
+//! agent confirmed before agents signed with ML-DSA-65 has no ML-DSA key in
+//! its record: every request of it is refused, the agent is told to pair
+//! again, and so is the owner, in its row in the settings.
+//!
 //! Every unlocked device of the account sees a request; the first answer
 //! counts and the question closes on the others.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use dioxus::core::spawn_forever;
@@ -19,7 +25,7 @@ use serde_json::Value;
 use twosecret_client::{client_for, Client};
 use twosecret_core::agent::{clean_label, AgentError, AgentIdentity, Request, NAME_MAX};
 use twosecret_core::agent_remote::{
-    self, AgentRecordData, PairingCode, RemotePublicKeys, VerifiedKeys, MAX_WAIT_SECONDS,
+    self, AgentRecordData, PairingCode, PinnedKeys, RemotePublicKeys, MAX_WAIT_SECONDS,
 };
 use twosecret_core::api::{AgentDto, AgentRequestDto};
 use twosecret_core::crypto::SymmetricKey;
@@ -46,8 +52,11 @@ pub struct RemoteAgent {
     pub pending: bool,
     pub last_seen: Option<i64>,
     pub paired_at: Option<i64>,
+    /// Confirmed before agents signed with ML-DSA-65 (no ML-DSA key in its
+    /// record): every request of it is refused until it pairs again.
+    pub pair_again: bool,
     /// The pinned keys and the record of a confirmed agent.
-    confirmed: Option<(VerifiedKeys, AgentRecordData)>,
+    confirmed: Option<(PinnedKeys, AgentRecordData)>,
 }
 
 /// The agents of this account, while unlocked and linked to a server.
@@ -66,6 +75,8 @@ pub struct Found {
     pub device: Option<String>,
     pub fingerprint: String,
     keys: RemotePublicKeys,
+    /// The agent's ML-DSA-65 key (base64), from its proof.
+    ml_dsa: Option<String>,
 }
 
 /// The pairing dialog's state.
@@ -126,10 +137,13 @@ async fn poll_loop() {
     // Requests handed to the user: the server's request id and the id of
     // the question in `agent_access`.
     let mut in_flight: HashMap<String, u64> = HashMap::new();
+    // Agents that have to pair again whose refusal was shown since unlocking.
+    let mut warned: HashSet<String> = HashSet::new();
     let mut listed_at = 0i64;
     loop {
         if *PHASE.peek() != Phase::Unlocked {
             in_flight.clear();
+            warned.clear();
             platform::sleep_ms(1000).await;
             continue;
         }
@@ -162,7 +176,7 @@ async fn poll_loop() {
                     if in_flight.contains_key(&request.id) {
                         continue;
                     }
-                    match take_request(request, &confirmed) {
+                    match take_request(request, &confirmed, &mut warned) {
                         Some((id, ui)) => {
                             in_flight.insert(id, ui);
                             taken += 1;
@@ -211,12 +225,11 @@ async fn refresh_list(client: &Client) {
 }
 
 fn describe_dto(session: &Session, dto: AgentDto) -> Option<RemoteAgent> {
-    let fingerprint = dto.keys.fingerprint().ok()?;
     match dto.record {
-        Some(enc) => {
+        Some(ref enc) => {
             let account_id = &session.account().id;
-            let record = AgentRecordData::open(&enc, session.account_key(), account_id, &dto.id, &dto.keys).ok()?;
-            let keys = record.keys.verify().ok()?;
+            let record = AgentRecordData::open(enc, session.account_key(), account_id, &dto.id, &dto.keys).ok()?;
+            let keys = record.pinned().ok()?;
             Some(RemoteAgent {
                 id: dto.id,
                 name: clean_label(&record.name, NAME_MAX),
@@ -225,28 +238,64 @@ fn describe_dto(session: &Session, dto: AgentDto) -> Option<RemoteAgent> {
                 pending: false,
                 last_seen: dto.last_seen_at,
                 paired_at: Some(record.paired_at),
+                pair_again: keys.must_pair_again(),
                 confirmed: Some((keys, record)),
             })
         }
         None => Some(RemoteAgent {
+            fingerprint: pending_fingerprint(session, &dto)?,
             id: dto.id,
             name: t("remote.pending_name").to_string(),
-            fingerprint,
             device: None,
             pending: true,
             last_seen: None,
             paired_at: None,
+            pair_again: false,
             confirmed: None,
         }),
     }
 }
 
+/// A pending agent's fingerprint as `2secret agent pair` printed it: over
+/// all its keys, so with the ML-DSA key from its proof. Only for the list;
+/// the device that made the code checks the proof before confirming.
+fn pending_fingerprint(session: &Session, dto: &AgentDto) -> Option<String> {
+    let keys = dto.keys.verify().ok()?;
+    let proof = dto
+        .token_hash
+        .as_deref()
+        .zip(dto.proof.as_ref())
+        .and_then(|(hash, proof)| agent_remote::open_proof(session.keyset(), hash, proof).ok())
+        .filter(|proof| proof.keys == dto.keys);
+    Some(match proof.and_then(|proof| proof.fingerprint().ok()) {
+        Some(fingerprint) => fingerprint,
+        None => PinnedKeys { keys, ml_dsa: None }.fingerprint(),
+    })
+}
+
 /// Open a request, hand it to the user, and relay the answer. Returns the
 /// request id and the id of the question (0 when there is none), or `None`
 /// for an agent that is not in the list.
-fn take_request(dto: AgentRequestDto, agents: &[RemoteAgent]) -> Option<(String, u64)> {
-    let (keys, record) = agents.iter().find(|a| a.id == dto.agent_id).and_then(|a| a.confirmed.as_ref())?;
+fn take_request(dto: AgentRequestDto, agents: &[RemoteAgent], warned: &mut HashSet<String>) -> Option<(String, u64)> {
+    let agent = agents.iter().find(|a| a.id == dto.agent_id)?;
+    let (keys, record) = agent.confirmed.as_ref()?;
     let id = dto.id.clone();
+    if keys.must_pair_again() {
+        // Confirmed before agents signed with ML-DSA-65: refused without a
+        // question. The agent hears why when the request carries its
+        // Ed25519 signature; the owner sees it once per unlock, and in the
+        // agent's row in the settings.
+        let reply_key = {
+            let guard = SESSION.peek();
+            let session = guard.as_ref()?;
+            agent_remote::reply_key_to_refuse(session.keyset(), keys, &dto.id, &dto.request)
+        };
+        spawn_forever(settle(dto.id, reply_key, Err(AgentError::pair_again())));
+        if warned.insert(agent.id.clone()) {
+            toast_err(&t("remote.pair_again_toast").replace("{name}", &agent.name));
+        }
+        return Some((id, 0));
+    }
     let opened = {
         let guard = SESSION.peek();
         let session = guard.as_ref()?;
@@ -254,8 +303,9 @@ fn take_request(dto: AgentRequestDto, agents: &[RemoteAgent]) -> Option<(String,
     };
     let opened = match opened {
         Ok(opened) => opened,
-        // Not from the agent whose keys were confirmed, or garbled: refused
-        // without a question, and the agent hears so.
+        // Not from the agent whose keys were confirmed (both signatures
+        // must verify), or garbled: refused without a question, and the
+        // agent hears so.
         Err(_) => {
             spawn_forever(settle(dto.id, None, Err(AgentError::denied())));
             return Some((id, 0));
@@ -410,8 +460,13 @@ fn check_found(session: &Session, code: &PairingCode, dto: AgentDto) -> Result<F
     };
     let proof =
         agent_remote::open_proof(session.keyset(), hash, proof).map_err(|_| t("remote.pair_failed").to_string())?;
-    proof.check(code, &dto.keys).map_err(|_| t("remote.pair_mismatch").to_string())?;
-    let fingerprint = dto.keys.fingerprint().map_err(|_| t("remote.pair_failed").to_string())?;
+    // An agent from before sends no ML-DSA-65 key: it could not sign its
+    // requests as this app requires.
+    proof.check(code, &dto.keys).map_err(|e| match e {
+        twosecret_core::Error::Unsupported(_) => t("remote.pair_old_agent").to_string(),
+        _ => t("remote.pair_mismatch").to_string(),
+    })?;
+    let fingerprint = proof.fingerprint().map_err(|_| t("remote.pair_failed").to_string())?;
     Ok(Found {
         id: dto.id,
         name: clean_label(&proof.name, NAME_MAX),
@@ -419,6 +474,7 @@ fn check_found(session: &Session, code: &PairingCode, dto: AgentDto) -> Result<F
         device: proof.device.as_deref().map(|d| clean_label(d, 60)).filter(|d| !d.is_empty()),
         fingerprint,
         keys: dto.keys,
+        ml_dsa: proof.ml_dsa,
     })
 }
 
@@ -434,6 +490,7 @@ async fn confirm(found: Found) {
             name: found.name.clone(),
             version: found.version.clone(),
             keys: found.keys.clone(),
+            ml_dsa: found.ml_dsa.clone(),
             fingerprint: found.fingerprint.clone(),
             paired_at: now(),
             device: found.device.clone(),
@@ -602,6 +659,9 @@ pub fn RemoteAgentsSection() -> Element {
                                                 None => rsx! { {t("remote.never_used")} },
                                             }
                                         }
+                                    }
+                                    if agent.pair_again {
+                                        div { class: "small warn-text", {t("remote.pair_again")} }
                                     }
                                 }
                                 button { class: "btn small", onclick: move |_| revoke(agent.id.clone()), {t("agent.revoke")} }
