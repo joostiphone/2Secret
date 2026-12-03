@@ -67,8 +67,17 @@ pub struct AutofillPasskey {
     pub rp_id: String,
     pub user_handle: String,
     pub user_name: String,
-    /// PKCS #8 private key.
+    /// The private key as Apple's frameworks read it: PKCS #8 for ES256,
+    /// PKCS #1 `RSAPrivateKey` for RS256, the 32-byte seed for ML-DSA.
     pub private_key: String,
+    /// The COSE algorithm (`passkey::ES256`, `RS256`, `ML_DSA_*`). Caches
+    /// written before there was a choice have none: ES256.
+    #[serde(default = "es256")]
+    pub algorithm: i64,
+}
+
+fn es256() -> i64 {
+    crate::passkey::ES256
 }
 
 /// What the extension needs to compute codes like [`Totp::code_at`].
@@ -114,15 +123,20 @@ impl Session {
                     password: i.password().unwrap_or("").to_string(),
                     domains,
                     exact_hosts,
+                    // A damaged key, or one of an algorithm this version
+                    // does not know, stays out: the extension could not use it.
                     passkeys: i
                         .passkeys
                         .iter()
-                        .map(|p| AutofillPasskey {
-                            credential_id: p.credential_id.clone(),
-                            rp_id: p.rp_id.clone(),
-                            user_handle: p.user_handle.clone(),
-                            user_name: p.user_name.clone(),
-                            private_key: p.private_key.clone(),
+                        .filter_map(|p| {
+                            Some(AutofillPasskey {
+                                credential_id: p.credential_id.clone(),
+                                rp_id: p.rp_id.clone(),
+                                user_handle: p.user_handle.clone(),
+                                user_name: p.user_name.clone(),
+                                private_key: b64url(&p.autofill_private_key()?),
+                                algorithm: p.algorithm,
+                            })
                         })
                         .collect(),
                     totp: totp.as_ref().map(AutofillTotp::from),
@@ -338,6 +352,79 @@ mod tests {
         let (again, key2) = cache.seal().unwrap();
         assert_ne!(again[..12], sealed[..12]);
         assert_ne!(key, key2);
+    }
+
+    #[test]
+    fn cache_keys_are_in_the_form_apple_reads() {
+        use ml_dsa::{EncodedVerifyingKey, MlDsa65};
+        use rsa::pkcs1::DecodeRsaPrivateKey;
+        use rsa::pkcs8::DecodePublicKey;
+
+        let (mut s, _) = new_session();
+        let v = s.default_vault_id().unwrap();
+        let mut registrations = Vec::new();
+        for (algorithms, user) in [(vec![passkey::ES256], "es"), (vec![-7, -257], "rs"), (vec![-257, -49], "pq")] {
+            let options = CreationOptions {
+                rp_id: None,
+                rp_name: "Example".into(),
+                user_handle: b64url(user.as_bytes()),
+                user_name: user.into(),
+                user_display_name: String::new(),
+                challenge: b64url(&[1u8; 32]),
+                algorithms,
+                exclude_credentials: vec![],
+            };
+            let (pk, registration) = passkey::create("https://example.com", &options).unwrap();
+            s.save_passkey(&v, None, "https://example.com", pk).unwrap();
+            registrations.push(registration);
+        }
+        // An algorithm this version does not know stays out.
+        let (mut unknown, _) = passkey::create(
+            "https://example.com",
+            &CreationOptions {
+                user_handle: b64url(b"x"),
+                challenge: b64url(&[1u8; 32]),
+                algorithms: vec![passkey::ES256],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        unknown.algorithm = -65000;
+        s.save_passkey(&v, None, "https://example.com", unknown).unwrap();
+
+        let cache = s.autofill_cache(0);
+        let passkeys: Vec<&AutofillPasskey> = cache.logins.iter().flat_map(|l| l.passkeys.iter()).collect();
+        assert_eq!(passkeys.len(), 3);
+        let find = |user: &str| *passkeys.iter().find(|p| p.user_name == user).unwrap();
+        let key = |p: &AutofillPasskey| crate::util::unb64url(&p.private_key).unwrap();
+
+        let es = find("es");
+        assert_eq!(es.algorithm, passkey::ES256);
+        assert!(<p256::ecdsa::SigningKey as p256::pkcs8::DecodePrivateKey>::from_pkcs8_der(&key(es)).is_ok());
+
+        let rs = find("rs");
+        assert_eq!(rs.algorithm, passkey::RS256);
+        let private = rsa::RsaPrivateKey::from_pkcs1_der(&key(rs)).unwrap();
+        let public =
+            rsa::RsaPublicKey::from_public_key_der(&crate::util::unb64url(&registrations[1].public_key).unwrap())
+                .unwrap();
+        assert_eq!(private.to_public_key(), public);
+
+        let pq = find("pq");
+        assert_eq!(pq.algorithm, passkey::ML_DSA_65);
+        let seed: [u8; 32] = key(pq).try_into().unwrap();
+        let signing = ml_dsa::SigningKey::<MlDsa65>::from_seed(&seed.into());
+        let spki = crate::util::unb64url(&registrations[2].public_key).unwrap();
+        let encoded = ml_dsa::Keypair::verifying_key(&signing).encode();
+        assert!(spki.ends_with(encoded.as_slice()));
+        assert!(EncodedVerifyingKey::<MlDsa65>::try_from(encoded.as_slice()).is_ok());
+
+        // Caches from before the algorithm was stored read as ES256.
+        let old: AutofillPasskey = serde_json::from_str(
+            r#"{"credential_id":"AQ","rp_id":"example.com","user_handle":"AQ","user_name":"","private_key":"AQ"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.algorithm, passkey::ES256);
     }
 
     #[test]

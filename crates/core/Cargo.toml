@@ -11,7 +11,7 @@ authors.workspace = true
 [features]
 # The desktop apps' SSH agent: SSH keys of every common kind (Ed25519, ECDSA,
 # RSA), also protected with a passphrase.
-ssh-agent = ["ssh-key/p256", "ssh-key/p384", "ssh-key/rsa", "ssh-key/encryption", "dep:rsa", "dep:signature"]
+ssh-agent = ["ssh-key/p256", "ssh-key/p384", "ssh-key/rsa", "ssh-key/encryption", "dep:signature"]
 
 [dependencies]
 serde.workspace = true
@@ -25,9 +25,10 @@ url.workspace = true
 psl = "2"
 ml-kem = { version = "0.3", features = ["hazmat", "zeroize"] }
 # The post-quantum signature on update.json next to Ed25519 (update.rs,
-# examples/update-signing.rs). Keys come from our own randomness, so not its
-# "getrandom" feature (which needs more set-up for the web vault).
-ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "pkcs8"] }
+# examples/update-signing.rs) and ML-DSA passkeys (passkey.rs). Keys come
+# from our own randomness, so not its "getrandom" feature (which needs more
+# set-up for the web vault).
+ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "pkcs8", "zeroize"] }
 chacha20poly1305 = "0.10"
 argon2 = { version = "0.5", features = ["zeroize"] }
 hkdf = "0.12"
@@ -48,7 +49,8 @@ p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pem",
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 aes-gcm = "0.10"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
-rsa = { version = "0.9", optional = true, features = ["sha2"] }
+# RS256 passkeys (passkey.rs) and RSA keys in the SSH agent.
+rsa = { version = "0.9", features = ["sha2"] }
 signature = { version = "2", optional = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]

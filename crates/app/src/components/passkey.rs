@@ -4,7 +4,7 @@
 
 use dioxus::prelude::*;
 use twosecret_core::passkey::{
-    self, CreationOptions, Passkey, RequestOptions, SystemCreation, SystemRequest, SystemSignIn, ES256,
+    self, CreationOptions, Passkey, RequestOptions, SystemCreation, SystemRequest, SystemSignIn,
 };
 
 use crate::components::widgets::*;
@@ -167,25 +167,33 @@ fn CreatePasskey(request: PasskeyRequest) -> Element {
     let who = if options.user_name.is_empty() { options.user_display_name.clone() } else { options.user_name.clone() };
     let origin = request.origin.clone();
     let rid_save = rid.clone();
+    let mut busy = use_signal(|| false);
     let save = move |(item, vault_id): (String, String)| {
-        let created = passkey::create(&origin, &options);
-        let (passkey, registration) = match created {
-            Ok(r) => r,
-            Err(e) => {
-                toast_err(&core_error(&e));
-                return;
+        let (origin, options, rid) = (origin.clone(), options.clone(), rid_save.clone());
+        spawn(async move {
+            // A new RSA key takes a moment: not on the UI thread where there
+            // is another one, and with the button showing it is busy.
+            busy.set(true);
+            let url = origin.clone();
+            let created = crate::platform::run_heavy(move || passkey::create(&origin, &options)).await;
+            busy.set(false);
+            let (passkey, registration) = match created {
+                Ok(r) => r,
+                Err(e) => {
+                    toast_err(&core_error(&e));
+                    return;
+                }
+            };
+            let item = (!item.is_empty()).then_some(item);
+            let saved = mutate(move |s| s.save_passkey(&vault_id, item.as_deref(), &url, passkey));
+            if saved.is_some() {
+                let json = serde_json::to_value(&registration).unwrap_or_default();
+                answer(rid, PasskeyAnswer::Result(json));
             }
-        };
-        let item = (!item.is_empty()).then_some(item);
-        let url = origin.clone();
-        let saved = mutate(move |s| s.save_passkey(&vault_id, item.as_deref(), &url, passkey));
-        if saved.is_some() {
-            let json = serde_json::to_value(&registration).unwrap_or_default();
-            answer(rid_save.clone(), PasskeyAnswer::Result(json));
-        }
+        });
     };
     rsx! {
-        SaveForm { rp, who, logins: targets.logins, vaults: targets.vaults, on_save: save,
+        SaveForm { rp, who, logins: targets.logins, vaults: targets.vaults, busy: busy(), on_save: save,
             OtherChoices { rid }
         }
     }
@@ -290,7 +298,7 @@ fn CancelForWindows(rid: String) -> Element {
 fn CreateForWindows(rid: String, creation: SystemCreation, verify: bool) -> Element {
     let mut busy = use_signal(|| false);
     let rp = creation.rp_id.clone();
-    if !creation.algorithms.is_empty() && !creation.algorithms.contains(&ES256) {
+    if creation.algorithm().is_none() {
         return rsx! {
             div { class: "error-box", {t("winpasskeys.unsupported_key")} }
             button { class: "btn primary block",
@@ -319,12 +327,15 @@ fn CreateForWindows(rid: String, creation: SystemCreation, verify: bool) -> Elem
         spawn(async move {
             busy.set(true);
             let hint = t("winpasskeys.verify_save").replace("{site}", &creation.rp_id);
-            let ok = verified(&rid, verify, &who, hint).await;
-            busy.set(false);
-            if !ok {
+            if !verified(&rid, verify, &who, hint).await {
+                busy.set(false);
                 return;
             }
-            let (passkey, auth_data) = match passkey::create_for_system(&creation) {
+            let url = format!("https://{}", creation.rp_id);
+            // A new RSA key takes a moment: not on the UI thread.
+            let created = crate::platform::run_heavy(move || passkey::create_for_system(&creation)).await;
+            busy.set(false);
+            let (passkey, auth_data) = match created {
                 Ok(created) => created,
                 Err(e) => {
                     toast_err(&core_error(&e));
@@ -332,7 +343,6 @@ fn CreateForWindows(rid: String, creation: SystemCreation, verify: bool) -> Elem
                 }
             };
             let item = (!item.is_empty()).then_some(item);
-            let url = format!("https://{}", creation.rp_id);
             // Saved before Windows hears of it: the website keeps the
             // public key either way.
             if mutate(move |s| s.save_passkey(&vault_id, item.as_deref(), &url, passkey)).is_some() {

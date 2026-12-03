@@ -164,7 +164,8 @@ are the publisher's to give; the facts they need:
 
 - 2Secret encrypts user data with standard, published algorithms
   (XChaCha20-Poly1305, Argon2id, HKDF-SHA-256, X25519, ML-KEM-768 / FIPS 203,
-  ECDSA P-256), implemented in the app itself rather than only through iOS.
+  and for passkey signatures ECDSA P-256, RSA PKCS #1 v1.5 and ML-DSA /
+  FIPS 204), implemented in the app itself rather than only through iOS.
 - Its source code, including the cryptography, is publicly available under
   the Apache 2.0 license.
 - Encryption is the app's main purpose (protecting the user's own data), not
@@ -197,7 +198,10 @@ password, like the app. iOS also gets the websites, user names and passkey
 IDs (never passwords, keys or one-time password secrets) for its suggestions
 above the keyboard. Turning Face ID unlock off removes all of it. AutoFill
 cannot save new passkeys; those are created with the browser extension and
-sync to the phone.
+sync to the phone. It signs in with ES256 and RS256 passkeys on every
+supported version, and with ML-DSA-65 and ML-DSA-87 passkeys from iOS 26 and
+macOS 26 (CryptoKit); for an ML-DSA passkey on an older system, and for
+ML-DSA-44, which CryptoKit lacks, it says so and cancels.
 
 From iOS 18 the extension also fills verification codes
 (`ProvidesOneTimeCodes`), computed from the login's one-time password. The

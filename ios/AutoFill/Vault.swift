@@ -45,8 +45,12 @@ struct Passkey: Decodable {
     let rpId: String
     let userHandle: String
     let userName: String
-    /// PKCS #8, base64url.
+    /// The private key, base64url, in the form `Vault.sign` reads: PKCS #8
+    /// for ES256, PKCS #1 for RS256, the 32-byte seed for ML-DSA.
     let privateKey: String
+    /// The COSE algorithm: -7 ES256 (also when missing), -257 RS256, -48,
+    /// -49 and -50 ML-DSA-44, -65 and -87.
+    let algorithm: Int?
 }
 
 /// A time-based one-time password (RFC 6238), like `Totp` in the Rust core.
@@ -108,6 +112,8 @@ enum VaultError: Error {
     /// another prompt was showing. Asking again a moment later works.
     case notNow
     case failed(String)
+    /// This device cannot sign with the passkey; the text says why.
+    case passkey(String)
 
     /// What the panel says about it.
     var message: String {
@@ -117,6 +123,7 @@ enum VaultError: Error {
         case .cancelled: return L.cancel
         case .notNow: return L.notNow
         case let .failed(detail): return L.failed(detail)
+        case let .passkey(text): return text
         }
     }
 }
@@ -261,24 +268,58 @@ enum Vault {
 
     /// Sign in with a passkey, like `passkey::assert` in the Rust core.
     static func assertion(_ passkey: Passkey, clientDataHash: Data) throws -> ASPasskeyAssertionCredential {
-        guard let der = data(base64url: passkey.privateKey),
+        guard let key = data(base64url: passkey.privateKey),
               let credentialID = data(base64url: passkey.credentialId),
               let userHandle = data(base64url: passkey.userHandle)
         else { throw VaultError.failed("damaged passkey") }
-        let key = try P256.Signing.PrivateKey(derRepresentation: der)
         var authenticatorData = Data(SHA256.hash(data: Data(passkey.rpId.utf8)))
         // User present, user verified (Face ID), backup eligible, backed up.
         authenticatorData.append(0x1D)
         authenticatorData.append(contentsOf: [0, 0, 0, 0])
-        let signature = try key.signature(for: authenticatorData + clientDataHash)
+        let signature = try sign(authenticatorData + clientDataHash, key: key, algorithm: passkey.algorithm ?? -7)
         return ASPasskeyAssertionCredential(
             userHandle: userHandle,
             relyingParty: passkey.rpId,
-            signature: signature.derRepresentation,
+            signature: signature,
             clientDataHash: clientDataHash,
             authenticatorData: authenticatorData,
             credentialID: credentialID
         )
+    }
+
+    /// The signature over `message` with the passkey's own algorithm, like
+    /// `sign` in crates/core/src/passkey.rs.
+    private static func sign(_ message: Data, key: Data, algorithm: Int) throws -> Data {
+        switch algorithm {
+        case -7:
+            // ES256: ECDSA P-256 with SHA-256, DER-encoded.
+            return try P256.Signing.PrivateKey(derRepresentation: key).signature(for: message).derRepresentation
+        case -257:
+            // RS256: RSASSA-PKCS1-v1_5 with SHA-256.
+            let attributes: [String: Any] = [
+                kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
+                kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
+            ]
+            var error: Unmanaged<CFError>?
+            guard let rsaKey = SecKeyCreateWithData(key as CFData, attributes as CFDictionary, &error),
+                  let signature = SecKeyCreateSignature(
+                      rsaKey, .rsaSignatureMessagePKCS1v15SHA256, message as CFData, &error
+                  )
+            else {
+                throw VaultError.failed("RSA: \(error?.takeRetainedValue().localizedDescription ?? "-")")
+            }
+            return signature as Data
+        case -49, -50:
+            // ML-DSA-65 and ML-DSA-87 (FIPS 204, empty context) from the seed.
+            // CryptoKit has them from iOS 26 and macOS 26 on, not ML-DSA-44.
+            guard #available(iOS 26.0, macOS 26.0, *) else { throw VaultError.passkey(L.mlDsaNeedsNewerSystem) }
+            if algorithm == -49 {
+                return try MLDSA65.PrivateKey(seedRepresentation: key, publicKey: nil).signature(for: message)
+            }
+            return try MLDSA87.PrivateKey(seedRepresentation: key, publicKey: nil).signature(for: message)
+        default:
+            throw VaultError.passkey(L.passkeyNotHere)
+        }
     }
 }
 
@@ -320,6 +361,21 @@ enum L {
     static let suggested = t("Suggested", "Voorgesteld")
     static let all = t("All logins", "Alle logins")
     static let passkeys = t("Passkeys", "Passkeys")
+    #if os(macOS)
+    static let mlDsaNeedsNewerSystem = t(
+        "This passkey uses ML-DSA, which AutoFill can sign with from macOS 26 on. Sign in with the 2Secret browser extension, or update macOS.",
+        "Deze passkey gebruikt ML-DSA, waarmee automatisch invullen vanaf macOS 26 kan inloggen. Log in met de 2Secret-browserextensie of werk macOS bij."
+    )
+    #else
+    static let mlDsaNeedsNewerSystem = t(
+        "This passkey uses ML-DSA, which AutoFill can sign with from iOS 26 on. Update iOS, or sign in on your computer with the 2Secret browser extension.",
+        "Deze passkey gebruikt ML-DSA, waarmee automatisch invullen vanaf iOS 26 kan inloggen. Werk iOS bij of log in op je computer met de 2Secret-browserextensie."
+    )
+    #endif
+    static let passkeyNotHere = t(
+        "AutoFill cannot sign in with this kind of passkey. The 2Secret browser extension can.",
+        "Automatisch invullen kan niet inloggen met dit soort passkey. De 2Secret-browserextensie kan dat wel."
+    )
     static let nothing = t("No logins found.", "Geen logins gevonden.")
     static let noCodes = t(
         "No logins with a one-time password found. Add one to a login in 2Secret.",
