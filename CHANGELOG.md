@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.18.1
+
+- rsa 0.10, p256 and p384 0.14 and ssh-key 0.7: constant-time big-integer
+  arithmetic (crypto-bigint 0.7) for RSA and the NIST curves. Fixes
+  RUSTSEC-2023-0071 (the Marvin timing side channel in rsa) and
+  RUSTSEC-2026-0387 (timing variability in crypto-bigint 0.5). 2Secret signs
+  with these keys on the device only: RS256 and ES256 passkeys and the
+  desktop SSH agent, RSA already with a random blinding factor. Keys,
+  signatures and their formats stay the same.
+
 ## 1.18.0
 
 Measures after the NSA advisory of December 2026 to move to post-quantum

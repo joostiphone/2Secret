@@ -1,16 +1,12 @@
-2Secret 1.18.0
+2Secret 1.18.1
 
 WAT IS ER NIEUW
-Na het advies van de NSA om nu over te stappen op post-quantum cryptografie:
-- Passkeys: een nieuwe passkey krijgt het sterkste algoritme dat de website accepteert: ML-DSA (post-quantum), dan RSA, dan ES256. Bestaande passkeys blijven zoals ze zijn. Automatisch invullen logt in met RSA-passkeys, en met ML-DSA-passkeys vanaf iOS 26.
-- SSH-sleutels: de tip verschijnt alleen nog bij RSA-sleutels van minder dan 3072 bits en maakt een nieuwe RSA-sleutel van 4096 bits. "Genereren" maakt een RSA-sleutel van 4096 bits; Ed25519 is de tweede knop.
-- Delen en noodtoegang gebruiken alleen nog X25519 samen met ML-KEM. Iemand van wie het account sinds 2Secret 1.0 nooit is bijgewerkt, moet eerst bijwerken.
-- Agents op afstand ondertekenen elk verzoek met ML-DSA-65 naast Ed25519. Agents die je eerder hebt gekoppeld, moet je opnieuw koppelen.
+- Een beveiligingsupdate van de bouwstenen die 2Secret gebruikt voor RSA- en P-256-sleutels (rsa 0.10, p256 0.14, ssh-key 0.7). De oude versies deden er niet altijd even lang over om met een geheime sleutel te rekenen; wie heel veel handtekeningen kon timen, kon daar misschien iets over de sleutel uit afleiden. De nieuwe versies doen er altijd even lang over. 2Secret gebruikt deze sleutels voor passkeys (RSA en ES256) en voor SSH-sleutels. Sleutels en handtekeningen blijven hetzelfde, dus je merkt geen verschil.
+- Verder is alles als in 1.18.0.
 
 TEST ALSJEBLIEFT
-1. Maak op een website (bijvoorbeeld webauthn.io) een nieuwe passkey in de 2Secret-app of -extensie op een ander apparaat, en log er daarna mee in via automatisch invullen op dit apparaat. Kijk of de passkey werkt op iOS 26, en op een oudere iOS als je die hebt.
-2. Log in met een passkey die je vóór deze versie hebt gemaakt: dat hoort te werken zoals voorheen.
-3. Voeg een SSH-sleutel-item toe en tik op "RSA-sleutel genereren (4096 bits)", en probeer ook "Ed25519-sleutel". Een item met een RSA-sleutel van 2048 bits hoort de tip te tonen; een item met een sleutel van 4096 bits niet.
-4. Deel een kluis met iemand en kijk of die hem kan openen.
+1. Log in met een passkey via automatisch invullen: een die je vóór deze versie hebt gemaakt en een nieuwe (bijvoorbeeld op webauthn.io). Beide horen te werken zoals voorheen.
+2. Voeg een SSH-sleutel-item toe en tik op "RSA-sleutel genereren (4096 bits)", en ook op "Ed25519-sleutel". Beide horen een sleutel te maken zoals voorheen, en een item met een RSA-sleutel van 2048 bits hoort nog steeds de tip te tonen.
+3. Zoals altijd: synchroniseren met je andere apparaten, en automatisch invullen in Safari met Face ID of Touch ID.
 
 Iets gevonden? Maak een schermafbeelding en deel die als bètafeedback, of stuur feedback vanuit de TestFlight-app.
