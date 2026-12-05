@@ -25,6 +25,7 @@ pub mod import;
 pub mod item;
 pub mod passkey;
 pub mod profile;
+mod rng;
 pub mod secret_ref;
 pub mod session;
 pub mod share;

@@ -1,8 +1,8 @@
 //! SSH key generation for SSH Key items, and the tip for RSA keys that are
 //! too small.
 
+use crate::rng::SysRng;
 use base64::Engine;
-use rand::rngs::OsRng;
 use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey, PublicKey};
 use zeroize::Zeroizing;
 
@@ -61,7 +61,7 @@ pub fn generate(kind: KeyKind, comment: &str) -> Result<SshKeyPair> {
         KeyKind::Rsa => Algorithm::Rsa { hash: None },
         KeyKind::Ed25519 => Algorithm::Ed25519,
     };
-    let mut key = PrivateKey::random(&mut OsRng, algorithm).map_err(|e| Error::invalid(e.to_string()))?;
+    let mut key = PrivateKey::random(&mut SysRng, algorithm).map_err(|e| Error::invalid(e.to_string()))?;
     key.set_comment(comment);
     let private_key = key.to_openssh(LineEnding::LF).map_err(|e| Error::invalid(e.to_string()))?;
     let public_key = key.public_key().to_openssh().map_err(|e| Error::invalid(e.to_string()))?;
@@ -118,14 +118,14 @@ pub fn rsa_bits(item: &Item) -> Option<usize> {
     let public = item.value("public_key").unwrap_or_default();
     if let Ok(key) = PublicKey::from_openssh(public.trim()) {
         if let Some(rsa) = key.key_data().rsa() {
-            return modulus_bits(rsa.n.as_positive_bytes()?);
+            return modulus_bits(rsa.n().as_bytes());
         }
     }
     let private = item.value("private_key").unwrap_or_default();
     if private.contains("BEGIN OPENSSH PRIVATE KEY") {
         if let Ok(key) = PrivateKey::from_openssh(private.trim()) {
             if let Some(rsa) = key.public_key().key_data().rsa() {
-                return modulus_bits(rsa.n.as_positive_bytes()?);
+                return modulus_bits(rsa.n().as_bytes());
             }
         }
     }
@@ -234,10 +234,7 @@ mod tests {
         let mut n = vec![0xa5u8; bits.div_ceil(8)];
         let spare = n.len() * 8 - bits;
         n[0] = (0xffu8 >> spare) & !(0x7fu8 >> spare);
-        let key = RsaPublicKey {
-            e: Mpint::from_positive_bytes(&[1, 0, 1]).unwrap(),
-            n: Mpint::from_positive_bytes(&n).unwrap(),
-        };
+        let key = RsaPublicKey::new(Mpint::from_bytes(&[1, 0, 1]).unwrap(), Mpint::from_bytes(&n).unwrap()).unwrap();
         let mut line = PublicKey::from(KeyData::Rsa(key)).to_openssh().unwrap();
         line.push_str(" old@server");
         line
@@ -303,7 +300,7 @@ mod tests {
 
     #[test]
     fn reads_the_size_of_an_openssh_rsa_private_key_alone() {
-        let kp = ssh_key::private::RsaKeypair::random(&mut OsRng, 2048).unwrap();
+        let kp = ssh_key::private::RsaKeypair::random(&mut SysRng, 2048).unwrap();
         let key = PrivateKey::new(ssh_key::private::KeypairData::from(kp), "old@server").unwrap();
         let pem = key.to_openssh(LineEnding::LF).unwrap();
         let item = ssh_item("private_key", &pem);

@@ -23,11 +23,11 @@ use ml_dsa::pkcs8 as pq_pkcs8;
 use ml_dsa::{ExpandedSigningKey, MlDsa44, MlDsa65, MlDsa87, MlDsaParams};
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
+use p256::elliptic_curve::Generate;
 use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use rsa::signature::{RandomizedSigner, SignatureEncoding};
 use rsa::traits::PublicKeyParts;
-use rsa::RsaPrivateKey;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -381,9 +381,9 @@ fn new_key(algorithm: i64) -> Result<NewKey> {
 
 /// ECDSA P-256: COSE key type EC2 (RFC 9053).
 fn new_es256() -> Result<NewKey> {
-    let signing_key = SigningKey::random(&mut rand::rngs::OsRng);
+    let signing_key = SigningKey::generate_from_rng(&mut crate::rng::SysRng);
     let verifying_key = *signing_key.verifying_key();
-    let point = verifying_key.to_encoded_point(false);
+    let point = verifying_key.to_sec1_point(false);
     let (x, y) = (point.x().ok_or(Error::Decryption)?, point.y().ok_or(Error::Decryption)?);
 
     let mut cose_key = Vec::with_capacity(77);
@@ -410,10 +410,10 @@ fn new_es256() -> Result<NewKey> {
 
 /// RSA with a new 3072-bit key: COSE key type RSA (RFC 8230).
 fn new_rs256() -> Result<NewKey> {
-    let key = RsaPrivateKey::new(&mut rand::rngs::OsRng, RSA_BITS)
+    let key = rsa::PrivateKey::new(&mut crate::rng::SysRng, RSA_BITS)
         .map_err(|e| Error::invalid(format!("could not make an RSA key: {e}")))?;
     let public = key.to_public_key();
-    let (n, e) = (public.n().to_bytes_be(), public.e().to_bytes_be());
+    let (n, e) = (public.n_bytes(), public.e_bytes());
 
     let mut cose_key = Vec::with_capacity(n.len() + 16);
     cbor::map(&mut cose_key, 4);
@@ -560,11 +560,11 @@ fn sign(passkey: &Passkey, auth_data: &[u8], client_data_hash: &[u8]) -> Result<
             Ok(signature.to_der().as_bytes().to_vec())
         }
         RS256 => {
-            let key = RsaPrivateKey::from_pkcs8_der(&der).map_err(|_| damaged())?;
+            let key = rsa::PrivateKey::from_pkcs8_der(&der).map_err(|_| damaged())?;
             // With a random blinding factor: without a random number
             // generator, rsa signs without one.
-            let signature = rsa::pkcs1v15::SigningKey::<Sha256>::new(key)
-                .try_sign_with_rng(&mut rand::rngs::OsRng, &message)
+            let signature = rsa::pkcs1v15::SigningKey::<rsa::sha2::Sha256>::new(key)
+                .try_sign_with_rng(&mut crate::rng::SysRng, &message)
                 .map_err(|_| damaged())?;
             Ok(signature.to_vec())
         }
@@ -599,7 +599,7 @@ impl Passkey {
         match self.algorithm {
             ES256 => SigningKey::from_pkcs8_der(&der).ok().map(|_| der),
             RS256 => {
-                let key = RsaPrivateKey::from_pkcs8_der(&der).ok()?;
+                let key = rsa::PrivateKey::from_pkcs8_der(&der).ok()?;
                 Some(Zeroizing::new(key.to_pkcs1_der().ok()?.as_bytes().to_vec()))
             }
             ML_DSA_44 => ml_dsa_seed::<MlDsa44>(&der),
@@ -631,7 +631,7 @@ fn key_algorithm(der: &[u8]) -> Option<i64> {
     }
     if SigningKey::from_pkcs8_der(der).is_ok() {
         Some(ES256)
-    } else if let Ok(key) = RsaPrivateKey::from_pkcs8_der(der) {
+    } else if let Ok(key) = rsa::PrivateKey::from_pkcs8_der(der) {
         (key.size() * 8 >= 2048).then_some(RS256)
     } else if ml_dsa::<MlDsa65>(der) {
         Some(ML_DSA_65)
@@ -967,10 +967,13 @@ mod tests {
                 assert_eq!(n.len(), 384, "3072 bits");
                 assert!(n[0] >= 0x80, "3072 bits");
                 assert_eq!(e, [1, 0, 1]);
-                let public =
-                    rsa::RsaPublicKey::new(rsa::BigUint::from_bytes_be(&n), rsa::BigUint::from_bytes_be(&e)).unwrap();
+                let public = rsa::PublicKey::new(
+                    rsa::BoxedUint::from_be_slice_vartime(&n),
+                    rsa::BoxedUint::from_be_slice_vartime(&e),
+                )
+                .unwrap();
                 let signature = rsa::pkcs1v15::Signature::try_from(signature).unwrap();
-                rsa::pkcs1v15::VerifyingKey::<Sha256>::new(public).verify(message, &signature).is_ok()
+                rsa::pkcs1v15::VerifyingKey::<rsa::sha2::Sha256>::new(public).verify(message, &signature).is_ok()
             }
             ML_DSA_44 => ml_dsa_verifies::<MlDsa44>(key, message, signature),
             ML_DSA_65 => ml_dsa_verifies::<MlDsa65>(key, message, signature),
@@ -1003,14 +1006,14 @@ mod tests {
         let spki = decode(&registration.public_key).unwrap();
         match registration.algorithm {
             ES256 => {
-                let point = VerifyingKey::from_public_key_der(&spki).unwrap().to_encoded_point(false);
+                let point = VerifyingKey::from_public_key_der(&spki).unwrap().to_sec1_point(false);
                 assert_eq!(point.x().unwrap().as_slice(), bytes(key, -2));
                 assert_eq!(point.y().unwrap().as_slice(), bytes(key, -3));
             }
             RS256 => {
-                let public = rsa::RsaPublicKey::from_public_key_der(&spki).unwrap();
-                assert_eq!(public.n().to_bytes_be(), bytes(key, -1));
-                assert_eq!(public.e().to_bytes_be(), bytes(key, -2));
+                let public = rsa::PublicKey::from_public_key_der(&spki).unwrap();
+                assert_eq!(public.n_bytes().to_vec(), bytes(key, -1));
+                assert_eq!(public.e_bytes().to_vec(), bytes(key, -2));
             }
             ML_DSA_44 => assert_eq!(ml_dsa_key::<MlDsa44>(&spki), bytes(key, -1)),
             ML_DSA_65 => assert_eq!(ml_dsa_key::<MlDsa65>(&spki), bytes(key, -1)),

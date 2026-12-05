@@ -1046,8 +1046,9 @@ mod tests {
 
     #[test]
     fn bitwarden_passkeys() {
+        use p256::elliptic_curve::Generate;
         use p256::pkcs8::EncodePrivateKey;
-        let key = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
+        let key = p256::ecdsa::SigningKey::generate_from_rng(&mut crate::rng::SysRng);
         let der = key.to_pkcs8_der().unwrap();
         let json = format!(
             r#"{{"encrypted":false,"items":[{{"type":1,"name":"GitHub","login":{{"username":"octo","uris":[{{"uri":"https://github.com"}}],
@@ -1085,7 +1086,7 @@ mod tests {
         use crate::passkey::{ML_DSA_65, ML_DSA_87, RS256};
         use crate::util::b64url;
         use rsa::pkcs8::EncodePrivateKey;
-        let rsa = rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap().to_pkcs8_der().unwrap();
+        let rsa = rsa::PrivateKey::new(&mut crate::rng::SysRng, 2048).unwrap().to_pkcs8_der().unwrap();
         let ml_dsa_65 = ml_dsa::pkcs8::EncodePrivateKey::to_pkcs8_der(
             &ml_dsa::SigningKey::<ml_dsa::MlDsa65>::from_seed(&[3u8; 32].into()),
         )
@@ -1094,7 +1095,7 @@ mod tests {
             &ml_dsa::SigningKey::<ml_dsa::MlDsa87>::from_seed(&[4u8; 32].into()),
         )
         .unwrap();
-        let small_rsa = rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 1024).unwrap().to_pkcs8_der().unwrap();
+        let small_rsa = rsa::PrivateKey::new(&mut crate::rng::SysRng, 1024).unwrap().to_pkcs8_der().unwrap();
         let credential = |id: &str, algorithm: &str, key: &[u8]| {
             format!(
                 r#"{{"credentialId":"b64.{id}","keyType":"public-key","keyAlgorithm":"{algorithm}","keyValue":"{}","rpId":"example.com","userHandle":"{}","userName":"{id}"}}"#,

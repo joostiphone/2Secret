@@ -404,10 +404,9 @@ mod tests {
 
         let rs = find("rs");
         assert_eq!(rs.algorithm, passkey::RS256);
-        let private = rsa::RsaPrivateKey::from_pkcs1_der(&key(rs)).unwrap();
+        let private = rsa::PrivateKey::from_pkcs1_der(&key(rs)).unwrap();
         let public =
-            rsa::RsaPublicKey::from_public_key_der(&crate::util::unb64url(&registrations[1].public_key).unwrap())
-                .unwrap();
+            rsa::PublicKey::from_public_key_der(&crate::util::unb64url(&registrations[1].public_key).unwrap()).unwrap();
         assert_eq!(private.to_public_key(), public);
 
         let pq = find("pq");

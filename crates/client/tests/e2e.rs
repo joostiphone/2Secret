@@ -8,7 +8,11 @@ use twosecret_core::session::Session;
 use twosecret_server::{AppState, Config, SignupMode};
 
 async fn start_server(config: Config) -> String {
-    let state = AppState::in_memory(config).unwrap();
+    serve_state(AppState::in_memory(config).unwrap()).await
+}
+
+/// Serve `state`, which the test keeps to look into the database.
+async fn serve_state(state: AppState) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -621,10 +625,21 @@ async fn looking_up_accounts_is_limited_and_devices_can_be_signed_out() {
 
 #[tokio::test]
 async fn a_device_is_signed_out_after_the_longest_session() {
-    let url = start_server(Config { session_max_days: 0, ..Config::default() }).await;
+    let state = AppState::in_memory(Config { session_max_days: 1, ..Config::default() }).unwrap();
+    let url = serve_state(state.clone()).await;
     let (s, _) = client::signup(&url, "S", "s@example.com", PW, None, "x", "P", kdf()).await.unwrap();
     let api = client::client_for(&s).unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    assert_eq!(api.devices().await.unwrap().len(), 1);
+    // A day and a second later, however often it was used: the session's
+    // start moves back instead of the test waiting (or racing the clock).
+    state
+        .db
+        .run(|conn| {
+            conn.execute("UPDATE sessions SET created_at = created_at - 86401", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     assert_eq!(api.devices().await.unwrap_err().status(), Some(401));
 }
 

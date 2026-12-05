@@ -134,9 +134,9 @@ fn parse_private_key(text: &str) -> Result<PrivateKey> {
         return PrivateKey::from_openssh(text).map_err(|e| invalid(&e));
     }
     let rsa = if text.contains("BEGIN RSA PRIVATE KEY") {
-        rsa::RsaPrivateKey::from_pkcs1_pem(text).map_err(|e| invalid(&e))?
+        rsa::PrivateKey::from_pkcs1_pem(text).map_err(|e| invalid(&e))?
     } else if text.contains("BEGIN PRIVATE KEY") {
-        rsa::RsaPrivateKey::from_pkcs8_pem(text).map_err(|e| invalid(&e))?
+        rsa::PrivateKey::from_pkcs8_pem(text).map_err(|e| invalid(&e))?
     } else {
         return Err(Error::invalid("SSH key: unknown format"));
     };
@@ -173,17 +173,9 @@ pub fn keys<'a>(items: impl IntoIterator<Item = &'a Item>) -> Vec<AgentKey> {
     keys
 }
 
-/// The RSA key for signing. `ssh-key` 0.6 builds it from the wrong primes
-/// (`p` twice), so its own RSA signatures fail.
-fn rsa_private_key(keypair: &RsaKeypair) -> Result<rsa::RsaPrivateKey> {
-    let number = |m: &ssh_key::Mpint| rsa::BigUint::try_from(m).map_err(|e| Error::invalid(format!("SSH key: {e}")));
-    rsa::RsaPrivateKey::from_components(
-        number(&keypair.public.n)?,
-        number(&keypair.public.e)?,
-        number(&keypair.private.d)?,
-        vec![number(&keypair.private.p)?, number(&keypair.private.q)?],
-    )
-    .map_err(|e| Error::invalid(format!("SSH key: {e}")))
+/// The RSA key for signing, checked by `rsa` (its components must fit).
+fn rsa_private_key(keypair: &RsaKeypair) -> Result<rsa::PrivateKey> {
+    rsa::PrivateKey::try_from(keypair).map_err(|e| Error::invalid(format!("SSH key: {e}")))
 }
 
 /// Sign `data` with an SSH Key item's private key. Returns the signature in
@@ -202,12 +194,12 @@ pub fn sign(item: &Item, data: &[u8], flags: u32) -> Result<Vec<u8>> {
             // With a random blinding factor (RUSTSEC-2023-0071): `sign`
             // without a random number generator signs without one.
             let private = rsa_private_key(keypair)?;
-            let mut rng = rand::rngs::OsRng;
+            let mut rng = crate::rng::SysRng;
             let (hash, bytes) = if flags & RSA_SHA2_512 != 0 {
-                let key = rsa::pkcs1v15::SigningKey::<sha2::Sha512>::new(private);
+                let key = rsa::pkcs1v15::SigningKey::<rsa::sha2::Sha512>::new(private);
                 (HashAlg::Sha512, key.try_sign_with_rng(&mut rng, data).map_err(|e| failed(&e))?.to_vec())
             } else if flags & RSA_SHA2_256 != 0 {
-                let key = rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(private);
+                let key = rsa::pkcs1v15::SigningKey::<rsa::sha2::Sha256>::new(private);
                 (HashAlg::Sha256, key.try_sign_with_rng(&mut rng, data).map_err(|e| failed(&e))?.to_vec())
             } else {
                 return Err(Error::invalid("SHA-1 RSA signatures are not supported"));
@@ -222,7 +214,7 @@ pub fn sign(item: &Item, data: &[u8], flags: u32) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::rngs::OsRng;
+    use crate::rng::SysRng;
     use rsa::pkcs1::EncodeRsaPrivateKey;
     use signature::Verifier;
     use ssh_key::LineEnding;
@@ -256,7 +248,7 @@ mod tests {
     #[test]
     fn ed25519_and_ecdsa_keys() {
         for algorithm in [Algorithm::Ed25519, Algorithm::Ecdsa { curve: ssh_key::EcdsaCurve::NistP256 }] {
-            let key = PrivateKey::random(&mut OsRng, algorithm.clone()).unwrap();
+            let key = PrivateKey::random(&mut SysRng, algorithm.clone()).unwrap();
             let item = ssh_item("Server", &key.to_openssh(LineEnding::LF).unwrap(), "");
             assert_eq!(signs(&item, 0).algorithm(), algorithm);
         }
@@ -264,8 +256,8 @@ mod tests {
 
     #[test]
     fn passphrase_protected_key() {
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
-        let locked = key.encrypt(&mut OsRng, "open sesame").unwrap().to_openssh(LineEnding::LF).unwrap();
+        let key = PrivateKey::random(&mut SysRng, Algorithm::Ed25519).unwrap();
+        let locked = key.encrypt(&mut SysRng, "open sesame").unwrap().to_openssh(LineEnding::LF).unwrap();
         // Offered without the passphrase, signing needs it.
         let item = ssh_item("Locked", &locked, "open sesame");
         signs(&item, 0);
@@ -276,7 +268,7 @@ mod tests {
 
     #[test]
     fn rsa_keys_sign_with_sha2() {
-        let rsa = rsa::RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+        let rsa = rsa::PrivateKey::new(&mut SysRng, 2048).unwrap();
         let pem = rsa.to_pkcs1_pem(LineEnding::LF).unwrap();
         let openssh = PrivateKey::new(KeypairData::from(RsaKeypair::try_from(rsa).unwrap()), "rsa")
             .unwrap()
@@ -292,7 +284,7 @@ mod tests {
 
     #[test]
     fn lists_ssh_key_items_only() {
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut SysRng, Algorithm::Ed25519).unwrap();
         let ssh = ssh_item("b server", &key.to_openssh(LineEnding::LF).unwrap(), "");
         let mut trashed = ssh.clone();
         trashed.trashed_at = Some(1);

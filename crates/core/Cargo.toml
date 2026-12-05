@@ -47,14 +47,19 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 quick-xml = "0.41"
 # RSA for SSH Key items on every platform: judging the size of an RSA key
 # and making 4096-bit RSA keys (ssh.rs).
-ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ed25519", "rsa", "rand_core"] }
-p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pem", "std"] }
+ssh-key = { version = "0.7", default-features = false, features = ["alloc", "ed25519", "rsa", "rand_core"] }
+# Without "std", which brings in getrandom 0.4 (more set-up for the web vault):
+# keys come from our own randomness (rng.rs).
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem", "alloc"] }
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 aes-gcm = "0.10"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 # RS256 passkeys (passkey.rs) and RSA keys in the SSH agent.
-rsa = { version = "0.9", features = ["sha2"] }
-signature = { version = "2", optional = true }
+# Without "getrandom" for the same reason as p256.
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding"] }
+signature = { version = "3", optional = true }
+# The random number generator interface of ssh-key, rsa and p256 (rng.rs).
+rand_core_010 = { package = "rand_core", version = "0.10" }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 getrandom = { version = "0.2", features = ["js"] }
