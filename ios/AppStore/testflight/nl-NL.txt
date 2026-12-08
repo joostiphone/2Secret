@@ -1,12 +1,12 @@
-2Secret 1.18.1
+2Secret 1.18.2
 
 WAT IS ER NIEUW
-- Een beveiligingsupdate van de bouwstenen die 2Secret gebruikt voor RSA- en P-256-sleutels (rsa 0.10, p256 0.14, ssh-key 0.7). De oude versies deden er niet altijd even lang over om met een geheime sleutel te rekenen; wie heel veel handtekeningen kon timen, kon daar misschien iets over de sleutel uit afleiden. De nieuwe versies doen er altijd even lang over. 2Secret gebruikt deze sleutels voor passkeys (RSA en ES256) en voor SSH-sleutels. Sleutels en handtekeningen blijven hetzelfde, dus je merkt geen verschil.
-- Verder is alles als in 1.18.0.
+- Een beveiligingsupdate van serde_json, de bouwsteen waarmee 2Secret JSON leest en schrijft (1.0.157). Speciaal gemaakte JSON kon een programma laten vastlopen dat die op een bepaalde manier las. De apps van 2Secret lezen JSON nooit op die manier, en de server alleen op een manier die niet geraakt wordt, dus je merkt geen verschil.
+- Verder is alles als in 1.18.1.
 
 TEST ALSJEBLIEFT
-1. Log in met een passkey via automatisch invullen: een die je vóór deze versie hebt gemaakt en een nieuwe (bijvoorbeeld op webauthn.io). Beide horen te werken zoals voorheen.
-2. Voeg een SSH-sleutel-item toe en tik op "RSA-sleutel genereren (4096 bits)", en ook op "Ed25519-sleutel". Beide horen een sleutel te maken zoals voorheen, en een item met een RSA-sleutel van 2048 bits hoort nog steeds de tip te tonen.
-3. Zoals altijd: synchroniseren met je andere apparaten, en automatisch invullen in Safari met Face ID of Touch ID.
+1. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
+2. Log in met een passkey via automatisch invullen, en vul een wachtwoord in Safari in met Face ID of Touch ID.
+3. Als je ze gebruikt: importeer een bestand (bijvoorbeeld uit Bitwarden) en deel een kluis met iemand.
 
 Iets gevonden? Maak een schermafbeelding en deel die als bètafeedback, of stuur feedback vanuit de TestFlight-app.

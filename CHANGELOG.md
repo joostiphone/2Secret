@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.18.2
+
+- serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650): with its
+  `raw_value` feature, a crafted `"$serde_json::private::RawValue"` key could
+  get past the nesting limit when parsing a `Value` (stack overflow), and a
+  `RawValue` read from a `Map` skipped the JSON check. Only the server is
+  built with that feature, and it reads requests into typed structs, not into
+  `Value` or `RawValue`.
+
 ## 1.18.1
 
 - rsa 0.10, p256 and p384 0.14 and ssh-key 0.7: constant-time big-integer

@@ -1,12 +1,12 @@
-2Secret 1.18.1
+2Secret 1.18.2
 
 WHAT'S NEW
-- A security update of the building blocks 2Secret uses for RSA and P-256 keys (rsa 0.10, p256 0.14, ssh-key 0.7). The old versions did not always take the same time to calculate with a secret key; someone who could time very many signatures might learn something about the key. The new versions always take the same time. 2Secret uses these keys for passkeys (RSA and ES256) and for SSH keys. Keys and signatures stay the same, so you will not notice a difference.
-- Everything else is as in 1.18.0.
+- A security update of serde_json, the building block 2Secret uses to read and write JSON (1.0.157). Specially made JSON could crash a program that read it in a particular way. 2Secret's apps never read JSON that way, and the server only in a way that is not affected, so you will not notice a difference.
+- Everything else is as in 1.18.1.
 
 PLEASE TEST
-1. Sign in with a passkey through AutoFill: one you made before this version and a new one (for example on webauthn.io). Both should work as before.
-2. Add an SSH Key item and tap "Generate RSA key (4096 bits)", and also "Ed25519 key". Both should make a key as before, and an item with a 2048-bit RSA key should still show the tip.
-3. As always: syncing with your other devices, and AutoFill in Safari with Face ID or Touch ID.
+1. Syncing with your other devices: add or change an item on one device and check it shows on the other.
+2. Sign in with a passkey through AutoFill, and AutoFill a password in Safari with Face ID or Touch ID.
+3. If you use them: import a file (for example from Bitwarden) and share a vault with someone.
 
 Found something? Take a screenshot and share it as beta feedback, or send feedback from the TestFlight app.
