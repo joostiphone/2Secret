@@ -829,7 +829,7 @@ pub fn agent_item(session: &Session, vault_id: &str, item: &Item) -> AgentItem {
         has_password: item.password().is_some(),
         has_totp: item.totp_secret().is_some(),
         has_notes: !item.notes.trim().is_empty(),
-        updated_at: item.updated_at,
+        updated_at: item.modified(),
         fields: item
             .fields
             .iter()

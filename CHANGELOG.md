@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.20.0
 
 - New license: from this version on, 2Secret is published under the
   Functional Source License, Version 1.1, ALv2 Future License (FSL-1.1-ALv2,
@@ -12,6 +12,12 @@
   Versions up to and including 1.19.0 stay available under MIT or Apache 2.0.
 - The app, the README, the browser extension and the App Store texts no
   longer call 2Secret open source; they say its source code is public.
+- Fixed: fetching website icons no longer counts as a change. *Modified*
+  and *Recently changed* (and `modified` in the CLI and for agents) show
+  when you last changed an item yourself, while sync still takes the
+  version with the icon. Items that already got their icon from *Fetch for
+  all logins* keep showing the time of that fetch until you change them,
+  as the earlier time was not kept.
 
 ## 1.19.0
 

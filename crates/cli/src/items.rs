@@ -248,7 +248,7 @@ fn print_item(session: &Session, item: &Item, reveal: bool) {
         }
     }
     println!();
-    println!("created {} · modified {}", format_timestamp(item.created_at), format_timestamp(item.updated_at));
+    println!("created {} · modified {}", format_timestamp(item.created_at), format_timestamp(item.modified()));
 }
 
 fn apply_opts(item: &mut Item, opts: &ItemOpts) -> Result<()> {

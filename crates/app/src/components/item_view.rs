@@ -349,7 +349,7 @@ pub fn ItemView(id: String) -> Element {
                     }
                 }
                 div { class: "meta",
-                    div { "{t(\"item.modified\")} {platform::local_time(item.updated_at)} · {t(\"item.created\")} {platform::local_time(item.created_at)}" }
+                    div { "{t(\"item.modified\")} {platform::local_time(item.modified())} · {t(\"item.created\")} {platform::local_time(item.created_at)}" }
                     if let Some(ts) = item.password_changed_at {
                         div { "{t(\"item.password_changed\")} {platform::local_time(ts)}" }
                     }
