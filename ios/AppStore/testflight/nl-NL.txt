@@ -1,12 +1,12 @@
-2Secret 1.18.2
+2Secret 1.19.0
 
 WAT IS ER NIEUW
-- Een beveiligingsupdate van serde_json, de bouwsteen waarmee 2Secret JSON leest en schrijft (1.0.157). Speciaal gemaakte JSON kon een programma laten vastlopen dat die op een bepaalde manier las. De apps van 2Secret lezen JSON nooit op die manier, en de server alleen op een manier die niet geraakt wordt, dus je merkt geen verschil.
-- Verder is alles als in 1.18.1.
+- Deze versie is vooral voor Windows: Instellingen laat zien of je Windows Hello-sleutel in de beveiligingschip (TPM) van de pc zit, en er is een nieuwe optie om na elke herstart je hoofdwachtwoord te vragen. Op iPhone, iPad en Mac verandert er voor jou niets.
+- Twee bouwstenen zijn bijgewerkt (serde en ecdsa), omdat hun vorige versies zijn teruggetrokken. Je merkt geen verschil.
 
 TEST ALSJEBLIEFT
-1. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
-2. Log in met een passkey via automatisch invullen, en vul een wachtwoord in Safari in met Face ID of Touch ID.
-3. Als je ze gebruikt: importeer een bestand (bijvoorbeeld uit Bitwarden) en deel een kluis met iemand.
+1. Ontgrendelen met Face ID of Touch ID, en met je hoofdwachtwoord.
+2. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
+3. Log in met een passkey via automatisch invullen, en vul een wachtwoord in Safari automatisch in.
 
 Iets gevonden? Maak een schermafbeelding en deel die als bètafeedback, of stuur feedback vanuit de TestFlight-app.

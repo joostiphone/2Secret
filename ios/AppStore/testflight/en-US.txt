@@ -1,12 +1,12 @@
-2Secret 1.18.2
+2Secret 1.19.0
 
 WHAT'S NEW
-- A security update of serde_json, the building block 2Secret uses to read and write JSON (1.0.157). Specially made JSON could crash a program that read it in a particular way. 2Secret's apps never read JSON that way, and the server only in a way that is not affected, so you will not notice a difference.
-- Everything else is as in 1.18.1.
+- This version is mostly for Windows: Settings shows whether your Windows Hello key is in the PC's security chip (TPM), and there is a new option to ask for the master password after every restart. On iPhone, iPad and Mac nothing changes for you.
+- Two building blocks were updated (serde and ecdsa), because their previous versions were withdrawn. You will not notice a difference.
 
 PLEASE TEST
-1. Syncing with your other devices: add or change an item on one device and check it shows on the other.
-2. Sign in with a passkey through AutoFill, and AutoFill a password in Safari with Face ID or Touch ID.
-3. If you use them: import a file (for example from Bitwarden) and share a vault with someone.
+1. Unlocking with Face ID or Touch ID, and with your master password.
+2. Syncing with your other devices: add or change an item on one device and check it shows on the other.
+3. Sign in with a passkey through AutoFill, and AutoFill a password in Safari.
 
 Found something? Take a screenshot and share it as beta feedback, or send feedback from the TestFlight app.
