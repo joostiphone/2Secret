@@ -468,6 +468,11 @@ pub fn LockScreen() -> Element {
         });
     };
     use_hook(move || {
+        // After a restart that needs the master password, this was the
+        // first lock screen: no prompt by itself after a later auto-lock.
+        if after_restart {
+            BIOMETRIC_PROMPTED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         if bio_ready.is_some() && !BIOMETRIC_PROMPTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             unlock_biometric(false);
         }
