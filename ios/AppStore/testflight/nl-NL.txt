@@ -1,12 +1,13 @@
-2Secret 1.19.0
+2Secret 1.20.0
 
 WAT IS ER NIEUW
-- Deze versie is vooral voor Windows: Instellingen laat zien of je Windows Hello-sleutel in de beveiligingschip (TPM) van de pc zit, en er is een nieuwe optie om na elke herstart je hoofdwachtwoord te vragen. Op iPhone, iPad en Mac verandert er voor jou niets.
-- Twee bouwstenen zijn bijgewerkt (serde en ecdsa), omdat hun vorige versies zijn teruggetrokken. Je merkt geen verschil.
+- Nieuwe licentie: 2Secret valt vanaf deze versie onder de Functional Source License (FSL-1.1-ALv2). Het blijft gratis, de broncode blijft openbaar en je mag het overal gebruiken, ook op je werk. De app noemt zichzelf daarom niet meer "open source", maar zegt dat de broncode openbaar is.
+- Opgelost: website-icoontjes ophalen telt niet meer als wijziging. "Gewijzigd" en "Recent gewijzigd" laten zien wanneer je een item zelf hebt aangepast. Items die al een icoontje kregen, houden de tijd van het ophalen tot je ze aanpast.
 
 TEST ALSJEBLIEFT
-1. Ontgrendelen met Face ID of Touch ID, en met je hoofdwachtwoord.
-2. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
-3. Log in met een passkey via automatisch invullen, en vul een wachtwoord in Safari automatisch in.
+1. Haal website-icoontjes op (Instellingen, Website-icoontjes, Ophalen voor alle logins) en kijk of "Recent gewijzigd" op het beginscherm niet verandert.
+2. Pas een item aan en kijk of het bovenaan "Recent gewijzigd" komt, met de juiste tijd bij "Gewijzigd".
+3. Kijk bij het welkomstscherm en bij Instellingen, Over, of de nieuwe teksten goed staan.
+4. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
 
 Iets gevonden? Maak een schermafbeelding en deel die als bètafeedback, of stuur feedback vanuit de TestFlight-app.

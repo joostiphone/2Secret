@@ -1,5 +1,5 @@
-Stronger passkeys and SSH keys, and post-quantum sharing only.
+A new licence, and "Modified" is right again.
 
-- A new passkey gets the strongest algorithm the website accepts: ML-DSA (post-quantum), then RSA, then ES256. Existing passkeys stay as they are. AutoFill signs in with ML-DSA passkeys from iOS 26.
-- SSH: 2Secret now makes 4096-bit RSA keys, and the tip only shows for RSA keys under 3072 bits.
-- Shared vaults and emergency access always use post-quantum encryption: someone who never updated since 2Secret 1.0 has to update first.
+- From this version on, 2Secret is published under the Functional Source License (FSL-1.1-ALv2). It stays free, the source code stays public, and you may use it anywhere, also at work. More at 2secret.app/news.
+- Fetching website icons no longer counts as a change: "Modified" and "Recently changed" show when you last changed an item yourself. Items that already got an icon keep the time of that fetch until you change them.
+- Updated building blocks.

@@ -1,12 +1,13 @@
-2Secret 1.19.0
+2Secret 1.20.0
 
 WHAT'S NEW
-- This version is mostly for Windows: Settings shows whether your Windows Hello key is in the PC's security chip (TPM), and there is a new option to ask for the master password after every restart. On iPhone, iPad and Mac nothing changes for you.
-- Two building blocks were updated (serde and ecdsa), because their previous versions were withdrawn. You will not notice a difference.
+- New licence: from this version on, 2Secret is published under the Functional Source License (FSL-1.1-ALv2). It stays free, the source code stays public, and you may use it anywhere, also at work. So the app no longer calls itself "open source"; it says its source code is public.
+- Fixed: fetching website icons no longer counts as a change. "Modified" and "Recently changed" show when you last changed an item yourself. Items that already got an icon keep the time of that fetch until you change them.
 
 PLEASE TEST
-1. Unlocking with Face ID or Touch ID, and with your master password.
-2. Syncing with your other devices: add or change an item on one device and check it shows on the other.
-3. Sign in with a passkey through AutoFill, and AutoFill a password in Safari.
+1. Fetch website icons (Settings, Website icons, Fetch for all logins) and check that "Recently changed" on the home screen does not change.
+2. Change an item and check that it moves to the top of "Recently changed", with the right time at "Modified".
+3. Check the new texts on the welcome screen and in Settings, About.
+4. Syncing with your other devices: add or change an item on one device and check it shows on the other.
 
 Found something? Take a screenshot and share it as beta feedback, or send feedback from the TestFlight app.

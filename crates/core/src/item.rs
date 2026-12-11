@@ -461,7 +461,14 @@ pub struct Item {
     #[serde(default)]
     pub favorite: bool,
     pub created_at: i64,
+    /// When this version was saved: sync keeps the version saved last.
     pub updated_at: i64,
+    /// When the user last changed the item, if that is not `updated_at`:
+    /// that also moves when 2Secret adds something by itself (a website
+    /// icon), so sync takes that version, without it counting as a change.
+    /// See [`Item::modified`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified_at: Option<i64>,
     /// When the primary password was last changed (Watchtower "old passwords").
     #[serde(default)]
     pub password_changed_at: Option<i64>,
@@ -495,6 +502,7 @@ impl Item {
             favorite: false,
             created_at: ts,
             updated_at: ts,
+            modified_at: None,
             password_changed_at: None,
             trashed_at: None,
             password_history: Vec::new(),
@@ -502,6 +510,12 @@ impl Item {
             passkeys: Vec::new(),
             icon: None,
         }
+    }
+
+    /// When the user last changed the item: shown as "Modified" and in
+    /// "Recently changed". A website icon does not count.
+    pub fn modified(&self) -> i64 {
+        self.modified_at.unwrap_or(self.updated_at)
     }
 
     /// Convenience constructor for a login.
@@ -719,7 +733,7 @@ impl Item {
             tags: self.tags.clone(),
             favorite: self.favorite,
             created_at: self.created_at,
-            updated_at: self.updated_at,
+            updated_at: self.modified(),
             trashed: self.is_trashed(),
             has_totp: self.totp_secret().is_some(),
             has_password: self.password().is_some(),
@@ -741,6 +755,7 @@ pub struct ItemSummary {
     pub tags: Vec<String>,
     pub favorite: bool,
     pub created_at: i64,
+    /// When the user last changed the item ([`Item::modified`]).
     pub updated_at: i64,
     pub trashed: bool,
     pub has_totp: bool,

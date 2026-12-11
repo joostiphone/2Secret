@@ -1070,6 +1070,7 @@ impl Session {
             item.created_at = ts;
         }
         item.updated_at = ts;
+        item.modified_at = None;
         if item.password_changed_at.is_none() && item.password().is_some() {
             item.password_changed_at = Some(ts);
         }
@@ -1079,7 +1080,14 @@ impl Session {
     }
 
     /// Save changes to an existing item.
-    pub fn update_item(&mut self, mut item: Item) -> Result<()> {
+    pub fn update_item(&mut self, item: Item) -> Result<()> {
+        self.save_item(item, true)
+    }
+
+    /// Save an existing item. `by_user`: a change the user made; otherwise
+    /// (a website icon) the item keeps the time the user last changed it,
+    /// while `updated_at` still moves so sync takes this version.
+    fn save_item(&mut self, mut item: Item, by_user: bool) -> Result<()> {
         let (vault_id, previous) = self
             .items
             .get(&item.id)
@@ -1090,6 +1098,7 @@ impl Session {
         item.track_password_change(&previous);
         item.created_at = previous.created_at;
         item.updated_at = now().max(previous.updated_at + 1);
+        item.modified_at = (!by_user).then(|| previous.modified());
         self.store_item(&vault_id, item)
     }
 
@@ -1106,7 +1115,10 @@ impl Session {
         if crate::favicon::icon_host(item).as_deref() != Some(icon.host.as_str()) || item.icon.as_ref() == Some(&icon) {
             return Ok(());
         }
-        self.modify_item(id, |i| i.icon = Some(icon))
+        let mut item = item.clone();
+        item.icon = Some(icon);
+        // Not a change of the user's: "Modified" stays.
+        self.save_item(item, false)
     }
 
     pub fn set_favorite(&mut self, id: &str, favorite: bool) -> Result<()> {
@@ -1440,6 +1452,33 @@ pub(crate) mod tests {
         item.urls = vec!["https://gitlab.com".into()];
         s.update_item(item).unwrap();
         assert_eq!(s.item(&id).unwrap().icon, None);
+    }
+
+    #[test]
+    fn a_website_icon_is_not_a_change() {
+        let (mut s, _) = new_session();
+        let vault = s.default_vault_id().unwrap();
+        let id = s.add_item(&vault, Item::login("GitHub", "octo", "pw1", Some("https://github.com/login"))).unwrap();
+        let before = s.item(&id).unwrap().clone();
+        assert_eq!(before.modified(), before.updated_at);
+
+        let icon = crate::favicon::WebsiteIcon::from_bytes("github.com", b"\x89PNG\r\n\x1a\n").unwrap();
+        s.set_icon(&id, icon).unwrap();
+        let with_icon = s.item(&id).unwrap().clone();
+        assert!(with_icon.icon.is_some());
+        assert!(with_icon.updated_at > before.updated_at, "sync takes the version with the icon");
+        assert_eq!(with_icon.modified(), before.updated_at, "the icon does not count as a change");
+        assert_eq!(with_icon.summary(&vault).updated_at, before.updated_at);
+        assert!(!with_icon.password_changed_at.is_some_and(|t| t > before.updated_at));
+
+        // A change of the user's counts again.
+        let mut edited = with_icon.clone();
+        edited.notes = "work account".into();
+        s.update_item(edited).unwrap();
+        let edited = s.item(&id).unwrap();
+        assert_eq!(edited.modified_at, None);
+        assert_eq!(edited.modified(), edited.updated_at);
+        assert!(edited.modified() > before.updated_at);
     }
 
     #[test]
