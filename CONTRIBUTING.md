@@ -41,8 +41,9 @@ the complete crypto; the CLI crate runs the real binary.
 Adding a language means adding a variant to `Lang` and a column to the table
 in `crates/app/src/i18n.rs`.
 
-By contributing you agree that your contributions are licensed under the MIT
-or Apache-2.0 license, at the user's option.
+By contributing you agree that your contributions are licensed under the
+Functional Source License, Version 1.1, ALv2 Future License (FSL-1.1-ALv2,
+see [LICENSE.md](LICENSE.md)), like the rest of 2Secret.
 
 ## Other platforms
 

@@ -96,7 +96,7 @@ jobs:
           name=2secret-${TAG}-${{ matrix.target }}
           mkdir -p "$name" out
           cp target/${{ matrix.target }}/release/2secret${{ matrix.ext }} target/${{ matrix.target }}/release/2secret-server${{ matrix.ext }} "$name/"
-          cp README.md LICENSE-MIT LICENSE-APACHE "$name/"
+          cp README.md LICENSE.md "$name/"
           # The installer of the Linux server comes along, covered by the
           # signed update.json, so its nightly update can replace itself.
           case "${{ matrix.target }}" in *linux*) cp deploy/proxmox/install.sh "$name/" ;; esac

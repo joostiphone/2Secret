@@ -143,7 +143,7 @@ static TABLE: &[Entry] = &[
     ("common.turn_off", "Turn off", "Uitschakelen"),
 
     // Welcome & onboarding
-    ("welcome.tagline", "Free, open-source password manager", "Gratis, open-source wachtwoordmanager"),
+    ("welcome.tagline", "Free password manager you can check", "Gratis, controleerbare wachtwoordmanager"),
     ("welcome.title", "Welcome", "Welkom"),
     ("welcome.lead", "Keep all your passwords, cards, notes and secrets safe – end-to-end encrypted with your master password and Secret Key.", "Bewaar al je wachtwoorden, passen, notities en geheimen veilig – end-to-end versleuteld met je hoofdwachtwoord en geheime sleutel."),
     ("welcome.create", "Create a new account", "Nieuw account aanmaken"),
@@ -1055,7 +1055,7 @@ static TABLE: &[Entry] = &[
     ("update.no_file", "This version has no download for this device.", "Deze versie heeft geen download voor dit apparaat."),
     ("update.gone", "The downloaded update is missing or damaged; check again.", "De gedownloade update ontbreekt of is beschadigd; controleer opnieuw."),
     ("update.interrupted", "The update could not be installed. Download the new version from the website instead.", "De update kon niet worden geïnstalleerd. Download de nieuwe versie via de website."),
-    ("about.text", "2Secret is free and open-source. Your data is encrypted on your device with XChaCha20-Poly1305; keys are derived from your master password (Argon2id) combined with your Secret Key. The sync server only ever sees encrypted data.", "2Secret is gratis en open source. Je gegevens worden op je apparaat versleuteld met XChaCha20-Poly1305; sleutels worden afgeleid van je hoofdwachtwoord (Argon2id) gecombineerd met je geheime sleutel. De synchronisatieserver ziet alleen versleutelde gegevens."),
+    ("about.text", "2Secret is free, and its source code is public. Your data is encrypted on your device with XChaCha20-Poly1305; keys are derived from your master password (Argon2id) combined with your Secret Key. The sync server only ever sees encrypted data.", "2Secret is gratis, en de broncode is openbaar. Je gegevens worden op je apparaat versleuteld met XChaCha20-Poly1305; sleutels worden afgeleid van je hoofdwachtwoord (Argon2id) gecombineerd met je geheime sleutel. De synchronisatieserver ziet alleen versleutelde gegevens."),
     ("about.community", "Questions, ideas and news, in the community on Reddit:", "Vragen, ideeën en nieuws, in de community op Reddit:"),
     ("about.terms", "Terms of Use", "Gebruiksvoorwaarden"),
     ("about.privacy", "Privacy policy", "Privacybeleid"),

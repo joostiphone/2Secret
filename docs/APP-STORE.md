@@ -166,8 +166,10 @@ are the publisher's to give; the facts they need:
   (XChaCha20-Poly1305, Argon2id, HKDF-SHA-256, X25519, ML-KEM-768 / FIPS 203,
   and for passkey signatures ECDSA P-256, RSA PKCS #1 v1.5 and ML-DSA /
   FIPS 204), implemented in the app itself rather than only through iOS.
-- Its source code, including the cryptography, is publicly available under
-  the Apache 2.0 license.
+- Its source code, including the cryptography, is publicly available on
+  GitHub under the Functional Source License (FSL-1.1-ALv2), which lets anyone
+  read, copy and share it; each version also becomes available under the
+  Apache 2.0 license two years after its release.
 - Encryption is the app's main purpose (protecting the user's own data), not
   only HTTPS.
 

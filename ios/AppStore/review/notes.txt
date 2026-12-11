@@ -1,4 +1,4 @@
-Thank you for reviewing 2Secret, a free, open-source password manager.
+Thank you for reviewing 2Secret, a free password manager with public source code.
 
 TRYING IT WITHOUT AN ACCOUNT
 No account with us is needed. On the first screen tap "Create a new account", enter any name, e-mail address and a master password (at least 12 characters), choose "Only on this device" and tap "Create account". The vault then stays on the device.

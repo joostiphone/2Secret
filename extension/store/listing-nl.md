@@ -3,11 +3,11 @@
 **Naam:** 2Secret
 
 **Samenvatting (maximaal 132 tekens):**
-Gratis, open-source wachtwoordmanager: vul logins, eenmalige codes en passkeys in vanuit je end-to-end versleutelde kluis.
+Gratis wachtwoordmanager die je kunt controleren: vul logins, eenmalige codes en passkeys in uit je end-to-end versleutelde kluis.
 
 **Beschrijving:**
 
-2Secret is een gratis, open-source wachtwoordmanager. Je kluis wordt op je
+2Secret is een gratis wachtwoordmanager met openbare broncode. Je kluis wordt op je
 eigen apparaten versleuteld met je hoofdwachtwoord en een Secret Key; de
 server (de onze of je eigen) ziet nooit een wachtwoord, een website of zelfs
 maar een titel.
