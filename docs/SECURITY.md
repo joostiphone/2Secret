@@ -566,8 +566,23 @@ unreadable one.
   protection keychain, as the login keychain knows no such protection (2Secret
   before 1.9.4 kept it there; the app moves it on the next unlock). On
   Windows the device key is derived (HKDF) from a Windows Hello signature
-  over a fixed challenge: the private key stays in the TPM and the device
-  key is never stored. On Android the device key is stored encrypted
+  (RSA, PKCS #1 v1.5, deterministic) over a fixed challenge and is never
+  stored. Windows creates and keeps the private key in the PC's TPM, which
+  limits how many wrong PINs can be tried; on a PC without a TPM it
+  protects the key with software only, and someone with a copy of the disk
+  can then try PIN after PIN offline. *Settings* shows which: Windows'
+  attestation that the key is in the TPM, else whether the PC has a TPM at
+  all, with a warning when it has none. Windows Hello always accepts the
+  Windows Hello PIN as well as a face or fingerprint, so anyone who knows
+  the PIN can unlock 2Secret on that PC. The option *Master password after
+  a restart* (Windows; off by default) stores no encrypted account key at
+  all, only the device key encrypting nothing (to recognise it): nothing on
+  the disk opens the vault then, not even with the device key. While the
+  app is locked it keeps the account key in its own memory, sealed with
+  `CryptProtectMemory` for this process only, and releases it after a
+  Windows Hello signature whose device key matches; after a restart of the
+  app or the PC the master password is needed first. Turning the option on
+  or off asks Windows Hello once. On Android the device key is stored encrypted
   (AES-256-GCM) in the app's no-backup storage, with an Android Keystore key
   (in the phone's secure hardware where it has one) that works only right
   after a strong (class 3) fingerprint or face check, for every single use
@@ -578,7 +593,9 @@ unreadable one.
   encrypted key), and turning the feature off or removing the account
   deletes the device key. With biometric unlock on, the device key alone
   opens the vault on that device: its protection rests on the Secure Enclave,
-  the TPM or Android Keystore, not on the master password.
+  the TPM (or Windows' software protection on a PC without one) or Android
+  Keystore, not on the master password. With *Master password after a
+  restart* on, that holds only while the app runs.
 - **AutoFill on iOS and macOS** (only while biometric unlock is on): the app
   shares the logins, passkeys, one-time password secrets and website icons
   AutoFill may fill and show with its extension through a file in the app
@@ -845,6 +862,14 @@ out.
   extension, whose code does not come from the server. Its Content Security
   Policy allows inline styles (the interface sets them); scripts only from
   the server itself.
+- Windows Hello accepts the Windows Hello PIN, and on a PC without a TPM
+  that PIN can be guessed offline from a copy of the disk. With biometric
+  unlock on, that PIN then opens the vault on that PC, unless *Master
+  password after a restart* is on and 2Secret was restarted since. While
+  2Secret is locked with that option on, the account key is in the app's
+  memory, sealed with `CryptProtectMemory`: other programs of the same user
+  cannot unseal it, but a program that can read or inject into 2Secret's
+  memory (debugger rights, administrator) can.
 - Agent Access treats an AI tool like any other program of the user: an
   agent that also controls the computer can click *Allow* itself (the
   optional biometric question helps, but a Windows Hello PIN or a Linux
