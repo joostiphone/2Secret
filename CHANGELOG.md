@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.19.0
 
 - Windows Hello: *Settings* shows whether the key for it is in the PC's
   security chip (TPM), as Windows confirms, or whether the PC has one at
@@ -13,6 +13,10 @@
   the PC the master password is needed first. Off by default.
 - The security design no longer says the Windows Hello key always stays in
   the TPM: on a PC without one, Windows keeps it in software.
+- serde 1.0.230 and ecdsa 0.17.1, as serde 1.0.229 and ecdsa 0.17.0 were
+  withdrawn (yanked). serde's withdrawal was about the Rust versions it
+  builds with; ecdsa 0.17.1 fixes P-521 signatures, which 2Secret does not
+  use. Neither changes anything for 2Secret.
 
 ## 1.18.2
 
