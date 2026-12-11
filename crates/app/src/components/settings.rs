@@ -663,6 +663,7 @@ fn BiometricRow() -> Element {
     let kind = use_hook(biometric::available);
     let mut enabled = use_signal(|| biometric_unlock().is_some());
     let Some(kind) = kind else { return rsx! {} };
+    let windows_hello = kind == biometric::Kind::WindowsHello;
     let toggle = move |_| {
         if enabled() {
             disable_biometric_unlock();
@@ -687,26 +688,114 @@ fn BiometricRow() -> Element {
                     *BIOMETRIC_TOGGLED.write() += 1;
                     toast(&with_kind(t("settings.biometric_on"), kind));
                 }
-                Err(biometric::Error::Cancelled) => {}
-                Err(biometric::Error::NotNow) => toast_err(&with_kind(t("lock.biometric_not_now"), kind)),
-                Err(biometric::Error::Unavailable(biometric::Why::Lockout)) => {
-                    toast_err(&with_kind(t("lock.biometric_lockout"), kind))
-                }
-                Err(biometric::Error::Unavailable(_)) => {
-                    toast_err(&with_kind(t("settings.biometric_unavailable"), kind))
-                }
-                Err(biometric::Error::Failed(msg)) => toast_err(&msg),
+                Err(e) => biometric_error(e, kind),
             }
         });
+    };
+    let desc = if windows_hello {
+        t("settings.biometric_desc_windows").to_string()
+    } else {
+        with_kind(t("settings.biometric_desc"), kind)
     };
     rsx! {
         div { class: "settings-row",
             div { class: "k",
                 div { class: "t", {with_kind(t("settings.biometric"), kind)} }
-                div { class: "d", {with_kind(t("settings.biometric_desc"), kind)} }
+                div { class: "d", "{desc}" }
+                if windows_hello && enabled() {
+                    WindowsHelloProtection {}
+                }
             }
             button { class: either(enabled(), "btn small", "btn small primary"), onclick: toggle,
                 {either(enabled(), t("common.turn_off"), t("common.turn_on"))}
+            }
+        }
+        if windows_hello && enabled() {
+            RestartPasswordRow { kind }
+        }
+    }
+}
+
+/// Tell the person why biometric unlock could not be asked or changed.
+fn biometric_error(e: biometric::Error, kind: biometric::Kind) {
+    match e {
+        biometric::Error::Cancelled => {}
+        biometric::Error::NotNow => toast_err(&with_kind(t("lock.biometric_not_now"), kind)),
+        biometric::Error::Unavailable(biometric::Why::Lockout) => {
+            toast_err(&with_kind(t("lock.biometric_lockout"), kind))
+        }
+        biometric::Error::Unavailable(_) => toast_err(&with_kind(t("settings.biometric_unavailable"), kind)),
+        biometric::Error::Failed(msg) => toast_err(&msg),
+    }
+}
+
+/// Windows: whether the Windows Hello key is in the PC's TPM security chip,
+/// with a warning when the PC has none.
+#[component]
+fn WindowsHelloProtection() -> Element {
+    let mut protection = use_signal(|| None::<biometric::Protection>);
+    use_hook(move || {
+        let Some(account_id) = biometric_unlock().map(|c| c.account_id) else { return };
+        spawn(async move {
+            protection.set(platform::run_heavy(move || biometric::protection(&account_id)).await);
+        });
+    });
+    match protection() {
+        Some(biometric::Protection::Tpm) => rsx! { div { class: "d", {t("settings.biometric_tpm")} } },
+        Some(biometric::Protection::HasTpm) => rsx! { div { class: "d", {t("settings.biometric_has_tpm")} } },
+        Some(biometric::Protection::Software) => {
+            rsx! { div { class: "d warn-text", {t("settings.biometric_no_tpm")} } }
+        }
+        None => rsx! {},
+    }
+}
+
+/// Windows: ask for the master password after a restart of 2Secret or the
+/// PC, so that nothing on the disk opens the vault (`BiometricUnlock::
+/// needs_password_after_restart`). Changing it asks Windows Hello once.
+#[component]
+fn RestartPasswordRow(kind: biometric::Kind) -> Element {
+    let mut on = use_signal(|| biometric_unlock().is_some_and(|c| c.needs_password_after_restart()));
+    let mut asking = use_signal(|| false);
+    let toggle = move |_| {
+        let (Some(mut config), Some(account_key)) =
+            (biometric_unlock(), SESSION.peek().as_ref().map(|s| s.account_key().clone()))
+        else {
+            return;
+        };
+        if asking() {
+            return;
+        }
+        asking.set(true);
+        let turn_on = !on();
+        spawn(async move {
+            let (id, reason) = (config.account_id.clone(), t("settings.biometric_reason").to_string());
+            let device_key = platform::run_heavy(move || biometric::device_key(&id, &reason)).await;
+            asking.set(false);
+            let device_key = match device_key {
+                Ok(key) => key,
+                Err(e) => return biometric_error(e, kind),
+            };
+            if let Err(e) = config.set_password_after_restart(turn_on, &account_key, &device_key) {
+                toast_err(&core_error(&e));
+                return;
+            }
+            save_biometric_unlock(&config);
+            if !turn_on {
+                biometric::forget_held(&config.account_id);
+            }
+            on.set(turn_on);
+            toast(t(if turn_on { "settings.restart_password_on" } else { "settings.restart_password_off" }));
+        });
+    };
+    rsx! {
+        div { class: "settings-row",
+            div { class: "k",
+                div { class: "t", {t("settings.restart_password")} }
+                div { class: "d", {t("settings.restart_password_desc")} }
+            }
+            button { class: either(on(), "btn small", "btn small primary"), disabled: asking(), onclick: toggle,
+                {either(on(), t("common.turn_off"), t("common.turn_on"))}
             }
         }
     }

@@ -404,7 +404,11 @@ pub fn LockScreen() -> Element {
     let bio_config = use_hook(biometric_unlock);
     let bio_kind = use_hook(|| bio_config.as_ref().and_then(|_| biometric::available()));
     let password_needed = bio_config.as_ref().is_some_and(|c| c.password_required());
-    let bio_ready = bio_kind.filter(|_| !password_needed);
+    // The master password after a restart: nothing to unlock with until it
+    // has been entered once since 2Secret started.
+    let after_restart =
+        bio_config.as_ref().is_some_and(|c| c.needs_password_after_restart() && !biometric::is_held(&c.account_id));
+    let bio_ready = bio_kind.filter(|_| !password_needed && !after_restart);
 
     // Biometric unlock was turned off here (its key turned out to be gone).
     let mut bio_off = use_signal(|| false);
@@ -435,7 +439,8 @@ pub fn LockScreen() -> Element {
             };
             let result = match device_key {
                 Ok(key) => platform::run_heavy(move || {
-                    config.account_key(&key).and_then(|ak| Session::open_with_account_key(profile, ak))
+                    let held = biometric::held(&config.account_id);
+                    config.account_key(&key, held).and_then(|ak| Session::open_with_account_key(profile, ak))
                 })
                 .await
                 .map_err(|e| core_error(&e)),
@@ -463,6 +468,11 @@ pub fn LockScreen() -> Element {
         });
     };
     use_hook(move || {
+        // After a restart that needs the master password, this was the
+        // first lock screen: no prompt by itself after a later auto-lock.
+        if after_restart {
+            BIOMETRIC_PROMPTED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         if bio_ready.is_some() && !BIOMETRIC_PROMPTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             unlock_biometric(false);
         }
@@ -522,6 +532,8 @@ pub fn LockScreen() -> Element {
                     div { class: "error-box", "{err}" }
                 } else if password_needed {
                     div { class: "info-box small", {t("lock.biometric_password_needed")} }
+                } else if let Some(kind) = bio_kind.filter(|_| after_restart) {
+                    div { class: "info-box small", {with_kind(t("lock.biometric_after_restart"), kind)} }
                 }
                 if let Some(kind) = bio_ready {
                     button { class: "btn block", style: "margin-bottom:16px", onclick: move |_| unlock_biometric(true),

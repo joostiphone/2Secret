@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Windows Hello: *Settings* shows whether the key for it is in the PC's
+  security chip (TPM), as Windows confirms, or whether the PC has one at
+  all, with a warning on a PC without one (Windows then protects the key
+  with software only, so a copy of the disk allows guessing the Windows
+  Hello PIN). The text also says that the Windows Hello PIN unlocks 2Secret.
+- New on Windows: *Master password after a restart*. No encrypted account
+  key is stored then, so nothing on the disk opens the vault; Windows Hello
+  only works while 2Secret keeps running, and after a restart of 2Secret or
+  the PC the master password is needed first. Off by default.
+- The security design no longer says the Windows Hello key always stays in
+  the TPM: on a PC without one, Windows keeps it in software.
+
 ## 1.18.2
 
 - serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650): with its
