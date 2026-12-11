@@ -1020,6 +1020,10 @@ pub fn lock() {
         LAST_REMEMBER.with(|c| c.set(0));
         dioxus::core::spawn_forever(extension::forget_unlock());
     }
+    hold_for_biometric(*SLOT.peek(), SESSION.peek().as_ref());
+    if let Some((slot, session)) = PARKED.peek().as_ref() {
+        hold_for_biometric(*slot, Some(session));
+    }
     *SESSION.write() = None;
     // Locking locks every profile.
     *PARKED.write() = None;
@@ -1033,8 +1037,24 @@ const BIOMETRIC_KEY: &str = "biometric";
 pub const AGENTS_KEY: &str = "agents";
 
 fn stored_biometric_unlock() -> Option<BiometricUnlock> {
-    let json = platform::storage().read(&active_key(BIOMETRIC_KEY)).ok().flatten()?;
+    stored_biometric_unlock_in(*SLOT.peek())
+}
+
+fn stored_biometric_unlock_in(slot: usize) -> Option<BiometricUnlock> {
+    let json = platform::storage().read(&slot_key(BIOMETRIC_KEY, slot)).ok().flatten()?;
     BiometricUnlock::from_json(&json).ok()
+}
+
+/// Windows Hello with the master password after a restart: no account key
+/// is stored, so keep it in memory while the profile in `slot` is locked
+/// (`biometric::hold`).
+fn hold_for_biometric(slot: usize, session: Option<&Session>) {
+    let Some(session) = session else { return };
+    let config = stored_biometric_unlock_in(slot)
+        .filter(|c| c.account_id == session.account().id && c.needs_password_after_restart());
+    if let Some(config) = config {
+        biometric::hold(&config.account_id, session.account_key());
+    }
 }
 
 /// Biometric unlock settings of the account on this device, if turned on.
@@ -1051,6 +1071,7 @@ pub fn save_biometric_unlock(config: &BiometricUnlock) {
 pub fn disable_biometric_unlock() {
     if let Some(config) = stored_biometric_unlock() {
         biometric::delete_device_key(&config.account_id);
+        biometric::forget_held(&config.account_id);
     }
     let _ = platform::storage().delete(&active_key(BIOMETRIC_KEY));
     #[cfg(any(target_os = "ios", target_os = "macos"))]

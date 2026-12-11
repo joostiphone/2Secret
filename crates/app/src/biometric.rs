@@ -11,8 +11,12 @@
 //!   keychain: the login keychain knows no such protection, and a copy of it
 //!   opens with the login password alone.
 //! - **Windows**: the device key is derived from a Windows Hello signature
-//!   over a fixed challenge. The private key never leaves the TPM and the
-//!   device key is never stored.
+//!   over a fixed challenge, and never stored. Windows keeps the private key
+//!   in the PC's TPM security chip, which limits how often a PIN can be
+//!   tried; on a PC without a TPM it protects the key with software only
+//!   ([`protection`] tells which). There the master password can be asked
+//!   for after every restart: then the account key is not stored at all and
+//!   stays only in this process's memory while locked ([`hold`]).
 //! - **Android** (9 and newer): the device key is stored encrypted
 //!   (AES-256-GCM) with an Android Keystore key that only works after a
 //!   strong (class 3) fingerprint or face check, for every use, and that
@@ -23,7 +27,10 @@
 //! All functions block (they may show a system prompt): call them through
 //! `platform::run_heavy`.
 
+use std::sync::Mutex;
+
 use twosecret_core::crypto::SymmetricKey;
+use zeroize::Zeroizing;
 
 // Each platform offers only its own kinds; Linux, the BSDs and the web none.
 #[allow(dead_code)]
@@ -101,12 +108,104 @@ pub fn device_key(account_id: &str, reason: &str) -> Result<SymmetricKey, Error>
 
 /// Forget the account's device key.
 pub fn delete_device_key(account_id: &str) {
+    PROTECTION.lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, _)| id != account_id);
     imp::delete_device_key(account_id)
 }
 
 /// Windows: bring the next Windows Hello prompt to the front.
 #[cfg(windows)]
 pub(crate) use imp::focus_prompt;
+
+/// How Windows keeps an account's Windows Hello key.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protection {
+    /// Windows confirms (attests) that the key is in the TPM.
+    Tpm,
+    /// Not confirmed for this key, but the PC has a TPM, which Windows Hello
+    /// uses for its keys.
+    HasTpm,
+    /// No TPM: Windows protects the key with software only, so someone with
+    /// a copy of the disk can try PINs without limit.
+    Software,
+}
+
+/// What [`protection`] found, per account.
+static PROTECTION: Mutex<Vec<(String, Protection)>> = Mutex::new(Vec::new());
+
+/// Windows: how the account's Windows Hello key is kept, if Windows can tell
+/// (elsewhere None). Shows no prompt but may take a few seconds: call it
+/// through `platform::run_heavy`. Asked once per key while the app runs.
+pub fn protection(account_id: &str) -> Option<Protection> {
+    let found =
+        PROTECTION.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(id, _)| id == account_id).map(|f| f.1);
+    if found.is_some() {
+        return found;
+    }
+    let protection = find_protection(account_id)?;
+    PROTECTION.lock().unwrap_or_else(|e| e.into_inner()).push((account_id.to_string(), protection));
+    Some(protection)
+}
+
+fn find_protection(account_id: &str) -> Option<Protection> {
+    #[cfg(windows)]
+    return imp::protection(account_id);
+    #[cfg(not(windows))]
+    {
+        let _ = account_id;
+        None
+    }
+}
+
+/// Account keys kept while the app is locked, for unlocking with Windows
+/// Hello when the master password is needed after a restart
+/// (`BiometricUnlock::needs_password_after_restart`): nothing on the disk
+/// opens the vault then. Only in this process's memory, and on Windows
+/// sealed with `CryptProtectMemory`, which only this process can undo.
+static HELD: Mutex<Vec<(String, Zeroizing<[u8; 32]>)>> = Mutex::new(Vec::new());
+
+/// Keep the account key in memory while the app is locked (see [`HELD`]).
+pub fn hold(account_id: &str, account_key: &SymmetricKey) {
+    let mut sealed = Zeroizing::new([0u8; 32]);
+    sealed.copy_from_slice(account_key.as_bytes());
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|(id, _)| id != account_id);
+    // Not sealed: rather the master password than an unsealed key.
+    if seal(&mut sealed, true) {
+        held.push((account_id.to_string(), sealed));
+    }
+}
+
+/// The account key kept by [`hold`], if any (none after a restart).
+pub fn held(account_id: &str) -> Option<SymmetricKey> {
+    let mut bytes = HELD.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(id, _)| id == account_id)?.1.clone();
+    if !seal(&mut bytes, false) {
+        return None;
+    }
+    SymmetricKey::from_slice(&bytes[..]).ok()
+}
+
+/// Whether an account key is kept by [`hold`] (without unsealing it).
+pub fn is_held(account_id: &str) -> bool {
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(id, _)| id == account_id)
+}
+
+/// Forget the account key kept by [`hold`].
+pub fn forget_held(account_id: &str) {
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, _)| id != account_id);
+}
+
+/// Seal (`on`) or unseal a key in memory: on Windows with
+/// `CryptProtectMemory`, for this process only; elsewhere nothing to do.
+fn seal(bytes: &mut [u8; 32], on: bool) -> bool {
+    #[cfg(windows)]
+    return imp::seal(bytes, on);
+    #[cfg(not(windows))]
+    {
+        let _ = (bytes, on);
+        true
+    }
+}
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod imp {
@@ -269,9 +368,15 @@ mod imp {
     use twosecret_core::crypto::{hkdf32, SymmetricKey};
     use windows::core::{w, Array, HSTRING, PCWSTR};
     use windows::Security::Credentials::{
-        KeyCredential, KeyCredentialCreationOption, KeyCredentialManager, KeyCredentialStatus,
+        KeyCredential, KeyCredentialAttestationStatus, KeyCredentialCreationOption, KeyCredentialManager,
+        KeyCredentialStatus,
     };
     use windows::Security::Cryptography::CryptographicBuffer;
+    use windows::Win32::Foundation::TBS_E_TPM_NOT_FOUND;
+    use windows::Win32::Security::Cryptography::{
+        CryptProtectMemory, CryptUnprotectMemory, CRYPTPROTECTMEMORY_SAME_PROCESS,
+    };
+    use windows::Win32::System::TpmBaseServices::{Tbsi_GetDeviceInfo, TBS_SUCCESS, TPM_DEVICE_INFO, TPM_VERSION_20};
     use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow};
 
@@ -370,6 +475,47 @@ mod imp {
         if let Ok(op) = KeyCredentialManager::DeleteAsync(&name(account_id)) {
             let _ = op.get();
         }
+    }
+
+    /// Windows' attestation of the key says whether it is in the TPM. It
+    /// is not available on every PC with a TPM (an old TPM, or one without
+    /// the manufacturer's certificate), so without it: whether there is a
+    /// TPM at all.
+    pub fn protection(account_id: &str) -> Option<super::Protection> {
+        use super::Protection;
+        init();
+        let attested = || -> windows::core::Result<bool> {
+            let result = KeyCredentialManager::OpenAsync(&name(account_id))?.get()?;
+            if result.Status()? != KeyCredentialStatus::Success {
+                return Ok(false);
+            }
+            let attestation = result.Credential()?.GetAttestationAsync()?.get()?;
+            Ok(attestation.Status()? == KeyCredentialAttestationStatus::Success)
+        };
+        if let Ok(true) = attested() {
+            return Some(Protection::Tpm);
+        }
+        let mut info = TPM_DEVICE_INFO { structVersion: TPM_VERSION_20, ..Default::default() };
+        let size = std::mem::size_of::<TPM_DEVICE_INFO>() as u32;
+        match unsafe { Tbsi_GetDeviceInfo(size, (&mut info as *mut TPM_DEVICE_INFO).cast()) } {
+            TBS_SUCCESS => Some(Protection::HasTpm),
+            code if code == TBS_E_TPM_NOT_FOUND.0 as u32 => Some(Protection::Software),
+            _ => None,
+        }
+    }
+
+    /// `CryptProtectMemory` for this process only (32 bytes: a multiple of
+    /// its 16-byte block).
+    pub fn seal(bytes: &mut [u8; 32], on: bool) -> bool {
+        let (data, len) = (bytes.as_mut_ptr().cast(), bytes.len() as u32);
+        let result = unsafe {
+            if on {
+                CryptProtectMemory(data, len, CRYPTPROTECTMEMORY_SAME_PROCESS)
+            } else {
+                CryptUnprotectMemory(data, len, CRYPTPROTECTMEMORY_SAME_PROCESS)
+            }
+        };
+        result.is_ok()
     }
 }
 
