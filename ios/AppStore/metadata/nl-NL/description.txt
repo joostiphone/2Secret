@@ -1,11 +1,11 @@
-2Secret bewaart je wachtwoorden, passkeys, passen, notities, identiteiten en andere geheimen veilig – end-to-end versleuteld, open source en onder jouw controle.
+2Secret bewaart je wachtwoorden, passkeys, passen, notities, identiteiten en andere geheimen veilig – end-to-end versleuteld, met openbare broncode en onder jouw controle.
 
 VEILIGHEID VOOROP
 • Alles wordt op je apparaat versleuteld voordat het wordt opgeslagen of gesynchroniseerd (XChaCha20-Poly1305, 256-bits sleutels).
 • Je kluis is beschermd met je hoofdwachtwoord én een geheime sleutel van 130 bits die je apparaten nooit verlaat. Zelfs een gestolen serverdatabase is zonder beide waardeloos.
 • Delen met familie of collega's gebeurt met kwantumbestendige versleuteling (X25519 + ML-KEM-768).
 • Ontgrendel met Face ID of Touch ID. Elke 14 dagen vraagt 2Secret je hoofdwachtwoord, zodat je het nooit vergeet.
-• Volledig open source: iedereen kan controleren hoe het werkt.
+• Openbare broncode: iedereen kan controleren hoe het werkt.
 
 JOUW DATA, JOUW KEUZE
 • Synchroniseer via de gratis 2Secret-server: niets zelf in te stellen, en hij ziet je wachtwoorden nooit.

@@ -3,11 +3,11 @@
 **Name:** 2Secret
 
 **Summary (132 characters max):**
-Free, open-source password manager: fill logins, one-time codes and passkeys from your end-to-end encrypted vault.
+Free password manager you can check: fill logins, one-time codes and passkeys from your end-to-end encrypted vault.
 
 **Description:**
 
-2Secret is a free, open-source password manager. Your vault is encrypted on
+2Secret is a free password manager with public source code. Your vault is encrypted on
 your own devices with your master password and a Secret Key; the server (ours
 or your own) never sees a password, a website or even a title.
 

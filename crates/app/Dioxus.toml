@@ -24,9 +24,9 @@ script = []
 identifier = "io.github.joostiphone.twosecret"
 publisher = "2Secret"
 icon = ["assets/icon-1024.png", "assets/icon-512.png", "assets/icon.ico"]
-copyright = "2Secret contributors – MIT OR Apache-2.0"
+copyright = "J. v. Rekum – FSL-1.1-ALv2"
 category = "Utility"
-short_description = "Free, open-source password manager"
+short_description = "Free password manager you can check"
 long_description = "2Secret keeps passwords, cards, notes and other secrets end-to-end encrypted on all your devices."
 
 # Debian/Ubuntu package names; the release workflow swaps in Fedora names for the RPM.

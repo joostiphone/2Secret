@@ -1,1 +1,1 @@
-End-to-end encrypted with your master password and a Secret Key only your devices hold. Open source, no tracking. Sync through 2Secret, your own server, or neither.
+End-to-end encrypted with your master password and a Secret Key only your devices hold. Public code, no tracking. Sync through 2Secret, your own server, or neither.

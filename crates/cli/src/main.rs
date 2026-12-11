@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-/// 2Secret – a free, open-source password manager.
+/// 2Secret – a free password manager with public source code.
 ///
 /// Secrets are encrypted on your device with your master password and Secret
 /// Key. Run `2secret account create` to get started.

@@ -1,1 +1,1 @@
-Versleuteld met je hoofdwachtwoord én een geheime sleutel die alleen je apparaten kennen. Opensource, geen tracking. Synchroniseer via 2Secret, je eigen server of niet.
+Versleuteld met je hoofdwachtwoord én een geheime sleutel die alleen je apparaten kennen. Openbare code, geen tracking. Synchroniseer via 2Secret, eigen server of niet.

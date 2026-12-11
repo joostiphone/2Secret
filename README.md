@@ -1,17 +1,17 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
-    <img src="assets/banner-light.png" alt="2Secret: free, open-source password manager. End-to-end encrypted. Host it yourself.">
+    <img src="assets/banner-light.png" alt="2Secret: free password manager you can check. End-to-end encrypted. Host it yourself.">
   </picture>
 </p>
 
 <p align="center">
-  <b>A free, open-source password manager – one Rust codebase for macOS, Windows, Linux, the BSDs, iOS, Android, the web and your browser.</b>
+  <b>A free password manager with public source code – one Rust codebase for macOS, Windows, Linux, the BSDs, iOS, Android, the web and your browser.</b>
 </p>
 
 <p align="center">
   <a href="https://github.com/joostiphone/2Secret/actions/workflows/ci.yml"><img src="https://github.com/joostiphone/2Secret/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue" alt="License">
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-FSL--1.1--ALv2-blue" alt="License: FSL-1.1-ALv2"></a>
   <img src="https://img.shields.io/badge/made%20with-Rust-orange" alt="Rust">
 </p>
 
@@ -30,7 +30,7 @@
 other secrets end-to-end encrypted. It works like 1Password – master password
 **plus** a Secret Key, vaults you can share with family or colleagues,
 Watchtower, a password generator, one-time codes and browser autofill – but it
-is free, open source, and you can host the sync server yourself.
+is free, its source code is public, and you can host the sync server yourself.
 
 ## Features
 
@@ -202,8 +202,21 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## License
 
-2Secret is free software, dual-licensed under the [MIT](LICENSE-MIT) or
-[Apache 2.0](LICENSE-APACHE) license, at your option. The passphrase wordlist
+2Secret is free to use, and its source code is public under the
+[Functional Source License, Version 1.1, ALv2 Future License](LICENSE.md)
+(FSL-1.1-ALv2). You may use, copy, change and share it for any purpose except
+a competing use: making it available to others in a commercial product or
+service that substitutes for 2Secret or offers the same or similar
+functionality. Using 2Secret yourself, also inside your company, is allowed. Two years after each version is
+published, that version is also available under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
+Versions up to and including 1.19.0 were published under the MIT or Apache
+2.0 license, at your option, and stay available under those terms.
+
+Third-party code keeps its own license: `vendor/tao` is Apache 2.0 (see its
+`LICENSE` file), and the Rust crates 2Secret builds on have their own licenses,
+mostly MIT and Apache 2.0. The passphrase wordlist
 is the [EFF large wordlist](https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases)
 (CC BY 3.0 US); icons are from [Feather](https://feathericons.com) (MIT).
 
@@ -217,7 +230,7 @@ an account is made or signed in to, once on Home and under *Settings → About*.
 
 ## 🇳🇱 Nederlands
 
-**2Secret** is een gratis, open-source wachtwoordmanager – een volwaardig
+**2Secret** is een gratis wachtwoordmanager met openbare broncode – een volwaardig
 alternatief voor 1Password, geschreven in één Rust-codebase voor macOS,
 Windows, Linux, BSD, iOS, het web en je browser.
 
@@ -319,6 +332,16 @@ beveiligingsaudit.
 
 ### Licentie
 
-Gratis en open source onder de MIT- of Apache-2.0-licentie (naar keuze).
+2Secret is gratis te gebruiken, en de broncode is openbaar onder de
+[Functional Source License, versie 1.1, ALv2 Future License](LICENSE.md)
+(FSL-1.1-ALv2). Je mag de code gebruiken, kopiëren, aanpassen en delen voor
+elk doel behalve concurrerend gebruik: de software aan anderen aanbieden in
+een commercieel product of een commerciële dienst die 2Secret vervangt of
+hetzelfde of vrijwel hetzelfde doet. 2Secret zelf gebruiken, ook binnen je
+bedrijf, mag. Twee jaar na
+het uitbrengen valt elke versie ook onder de Apache License 2.0. Versies tot
+en met 1.19.0 zijn uitgebracht onder de MIT- of Apache-2.0-licentie (naar
+keuze) en blijven onder die voorwaarden beschikbaar.
+
 Wie de apps, de 2Secret-server of de website gebruikt, gaat akkoord met de
 [gebruiksvoorwaarden](https://2secret.app/nl/terms) (in het Engels).

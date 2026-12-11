@@ -1585,7 +1585,7 @@ fn AboutBody() -> Element {
                 p { class: "small muted", style: "line-height:1.6", {t("about.text")} }
                 p { class: "small",
                     a { href: "#", onclick: move |e| { e.prevent_default(); platform::open_url("https://github.com/joostiphone/2Secret"); }, "github.com/joostiphone/2Secret" }
-                    " · MIT / Apache-2.0"
+                    " · FSL-1.1-ALv2"
                 }
                 p { class: "small",
                     {t("about.community")}

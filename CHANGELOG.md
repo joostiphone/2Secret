@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- New license: from this version on, 2Secret is published under the
+  Functional Source License, Version 1.1, ALv2 Future License (FSL-1.1-ALv2,
+  in `LICENSE.md`), in place of MIT or Apache 2.0. The source code stays
+  public, and 2Secret stays free to use, also inside a company. Anyone may
+  read, change and share the code, but not offer it, or something built on
+  it, as a competing commercial product or service. Two years after its
+  release, each version also becomes available under the Apache License 2.0.
+  Versions up to and including 1.19.0 stay available under MIT or Apache 2.0.
+- The app, the README, the browser extension and the App Store texts no
+  longer call 2Secret open source; they say its source code is public.
+
 ## 1.19.0
 
 - Windows Hello: *Settings* shows whether the key for it is in the PC's
