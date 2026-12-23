@@ -1,13 +1,12 @@
-2Secret 1.20.0
+2Secret 1.20.1
 
 WAT IS ER NIEUW
-- Nieuwe licentie: 2Secret valt vanaf deze versie onder de Functional Source License (FSL-1.1-ALv2). Het blijft gratis, de broncode blijft openbaar en je mag het overal gebruiken, ook op je werk. De app noemt zichzelf daarom niet meer "open source", maar zegt dat de broncode openbaar is.
-- Opgelost: website-icoontjes ophalen telt niet meer als wijziging. "Gewijzigd" en "Recent gewijzigd" laten zien wanneer je een item zelf hebt aangepast. Items die al een icoontje kregen, houden de tijd van het ophalen tot je ze aanpast.
+- Deze versie repareert de Linux-app (AppImage): die neemt nu alles mee wat hij nodig heeft om zijn venster te tonen, met een bijgewerkte WebKitGTK, en start nu op Debian 13, Ubuntu 24.04, Fedora en Arch Linux.
+- Op iPhone, iPad en Mac verandert er niets: alles is als in 1.20.0.
 
 TEST ALSJEBLIEFT
-1. Haal website-icoontjes op (Instellingen, Website-icoontjes, Ophalen voor alle logins) en kijk of "Recent gewijzigd" op het beginscherm niet verandert.
-2. Pas een item aan en kijk of het bovenaan "Recent gewijzigd" komt, met de juiste tijd bij "Gewijzigd".
-3. Kijk bij het welkomstscherm en bij Instellingen, Over, of de nieuwe teksten goed staan.
-4. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
+1. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
+2. Log in met een passkey via automatisch invullen, en vul een wachtwoord in Safari in met Face ID of Touch ID.
+3. Gebruik je 2Secret ook op Linux: download de AppImage van 1.20.1, start hem, ontgrendel je kluis en kijk of de website-icoontjes verschijnen.
 
 Iets gevonden? Maak een schermafbeelding en deel die als bètafeedback, of stuur feedback vanuit de TestFlight-app.

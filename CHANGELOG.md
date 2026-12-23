@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.20.1
+
+- Linux AppImage: it now carries the processes WebKitGTK starts for web
+  content and the network (`WebKitWebProcess`, `WebKitNetworkProcess`), next
+  to the WebKitGTK library it already had (`scripts/appimage-webkit.sh`).
+  Until now it started the computer's own, from
+  `/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1`: on Fedora and Arch Linux those
+  are elsewhere, so the AppImage stopped at once, and with a different
+  WebKitGTK version than the bundled one (Debian 13 since DSA-6728-1) the
+  window stayed empty. The web content was also handled by the computer's
+  WebKitGTK rather than the one in the AppImage.
+- The Linux downloads are built on Debian 13 instead of the newest Ubuntu.
+  The AppImage carries Debian's WebKitGTK 2.54.5, with the security fixes of
+  DSA-6728-1 (Ubuntu still has 2.52.6), and needs glibc 2.39 or newer rather
+  than 2.43, so it starts on Debian 13 and Ubuntu 24.04 again. Tested on
+  Debian 13, Ubuntu 24.04 and 26.04, Fedora 45 and Arch Linux, with and
+  without WebKitGTK installed. The `.deb` and `.rpm` keep using the
+  computer's WebKitGTK.
+- After updating itself, the AppImage starts the new version from the folder
+  the old one was started from.
+
 ## 1.20.0
 
 - New license: from this version on, 2Secret is published under the
