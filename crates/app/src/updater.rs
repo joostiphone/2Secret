@@ -532,6 +532,11 @@ if (-not (Get-Process | Where-Object {{ $_.Path -eq $exe }})) {{ Start-Process -
                 .args(["-c", r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$0""#])
                 .arg(&target)
                 .arg(std::process::id().to_string());
+            // AppRun runs 2Secret from inside this AppImage, which goes away
+            // when it quits (scripts/appimage-webkit.sh): start the new one
+            // from where this one was started.
+            let owd = std::env::var_os("OWD").map(PathBuf::from).filter(|d| d.is_dir());
+            command.current_dir(owd.unwrap_or_else(|| PathBuf::from("/")));
             // Leave out what this AppImage's runtime set up for itself.
             if let Some(appdir) = std::env::var("APPDIR").ok().filter(|d| !d.is_empty()) {
                 for (key, value) in std::env::vars() {

@@ -114,29 +114,42 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux, os: ubuntu-latest, types: "--package-types deb --package-types appimage" }
+          # Linux on Debian 13: the AppImage then needs no newer glibc than
+          # Debian 13 or Ubuntu 24.04 have (built on Ubuntu 26.04 it needed
+          # 2.43), and it carries Debian's WebKitGTK with its security
+          # updates (scripts/appimage-webkit.sh). Its own cache, as build
+          # scripts and proc macros built on Ubuntu do not run there.
+          - { name: linux, os: ubuntu-latest, container: "debian:trixie", cache: linux-debian13, types: "--package-types deb --package-types appimage" }
           - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin, arch: aarch64 }
           - { name: macos-x64, os: macos-latest, target: x86_64-apple-darwin, arch: x64 }
           # Only the setup: it installs for the user and can update itself (an
           # .msi next to it made two copies of 2Secret; the setup removes one).
           - { name: windows, os: windows-latest, types: "--package-types nsis" }
     runs-on: ${{ matrix.os }}
+    # Empty (no container) for the other systems.
+    container: ${{ matrix.container }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      # Before the toolchain, which needs curl; the container starts with
+      # little more than apt.
+      - name: Install build tools and GUI libraries
+        if: runner.os == 'Linux'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get upgrade -y
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl file git patchelf pkg-config libssl-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
-      - name: Install GUI libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          key: ${{ matrix.name }}
+          key: ${{ matrix.cache || matrix.name }}
       - uses: cargo-bins/cargo-binstall@8a2045612414e945291083f820cd50b4d8fc2218 # v1.26.0
       # The dx for the runner itself: with the Intel target installed and the
       # GitHub API rate-limited, binstall took the Intel dx on Apple silicon,
@@ -181,6 +194,16 @@ jobs:
         working-directory: crates/app
         shell: bash
         run: dx bundle --platform desktop --release ${{ matrix.types }} --out-dir "$GITHUB_WORKSPACE/bundles"
+      # dx leaves out the processes WebKitGTK starts for web content, so the
+      # AppImage used the computer's, of another version (or none).
+      - name: WebKitGTK helpers in the AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          images=(bundles/*.AppImage)
+          [ "${#images[@]}" -eq 1 ] || { echo "::error::expected one AppImage, found ${#images[@]}"; exit 1; }
+          scripts/appimage-webkit.sh "${images[0]}"
       - name: Bundle (macOS)
         if: runner.os == 'macOS'
         working-directory: crates/app
