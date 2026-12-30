@@ -438,6 +438,84 @@ pub fn move_item(ctx: &Ctx, query: &str, to: &str) -> Result<()> {
     Ok(())
 }
 
+/// `2secret merge KEEP OTHER [--take FIELD]… [--both FIELD]… [--dry-run]`
+pub fn merge(ctx: &Ctx, keep: &str, other: &str, take: &[String], both: &[String], dry_run: bool) -> Result<()> {
+    use std::collections::HashMap;
+    use twosecret_core::merge::{conflicts, Pick};
+
+    let mut session = ctx.unlock()?;
+    let kept = find(&session, keep, None)?.clone();
+    let second = find(&session, other, None)?.clone();
+    if kept.id == second.id {
+        bail!("'{keep}' and '{other}' are the same item");
+    }
+    let found = conflicts(&kept, &second);
+    // A field named by its id or its label.
+    let key_of = |name: &str| -> Result<String> {
+        found
+            .iter()
+            .find(|c| c.key.eq_ignore_ascii_case(name) || c.label.eq_ignore_ascii_case(name))
+            .map(|c| c.key.clone())
+            .ok_or_else(|| anyhow!("'{name}' is not a field that differs between the two items"))
+    };
+    let mut picks: HashMap<String, Pick> = HashMap::new();
+    for name in take {
+        picks.insert(key_of(name)?, Pick::Other);
+    }
+    for name in both {
+        let key = key_of(name)?;
+        if found.iter().any(|c| c.key == key && !c.can_keep_both()) {
+            bail!("an item has one title: use --take title for the other one's");
+        }
+        picks.insert(key, Pick::Both);
+    }
+    let shown = |kind: FieldKind, value: &str| if kind.is_secret() { mask(value) } else { value.to_string() };
+    if ctx.json {
+        let rows: Vec<_> = found
+            .iter()
+            .map(|c| {
+                json!({
+                    "field": c.key, "label": c.label,
+                    "keep": shown(c.kind, &c.keep), "other": shown(c.kind, &c.other),
+                    "pick": picks.get(&c.key).copied().unwrap_or_default(),
+                })
+            })
+            .collect();
+        print_json(&json!({ "keep": kept.id, "other": second.id, "conflicts": rows, "merged": !dry_run }));
+    } else if found.is_empty() {
+        eprintln!("No fields differ: everything is combined.");
+    } else {
+        eprintln!("Where '{}' and '{}' differ:", kept.title, second.title);
+        for c in &found {
+            let pick = picks.get(&c.key).copied().unwrap_or_default();
+            let what = match pick {
+                Pick::Keep => format!("keeps {}", shown(c.kind, &c.keep)),
+                Pick::Other => format!("takes {}", shown(c.kind, &c.other)),
+                Pick::Both => "keeps both".into(),
+            };
+            eprintln!("  • {} ({}): {what}", c.label, c.key);
+        }
+    }
+    if dry_run {
+        if !ctx.json {
+            eprintln!("Nothing changed (--dry-run). Choose with --take FIELD or --both FIELD.");
+        }
+        return Ok(());
+    }
+    session.merge_into(&kept.id, &second.id, &picks)?;
+    ctx.after_write(&mut session)?;
+    if !ctx.json {
+        eprintln!(
+            "Merged '{}' into '{}'. '{}' is in the trash: 2secret restore {}",
+            second.title,
+            kept.title,
+            second.title,
+            &second.id[..8]
+        );
+    }
+    Ok(())
+}
+
 pub fn favorite(ctx: &Ctx, query: &str, on: bool) -> Result<()> {
     let mut session = ctx.unlock()?;
     let id = find(&session, query, None)?.id.clone();

@@ -6,6 +6,7 @@ pub mod invitations;
 pub mod item_edit;
 pub mod item_view;
 pub mod location;
+pub mod merge;
 pub mod modals;
 pub mod onboarding;
 pub mod passkey;

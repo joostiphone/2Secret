@@ -51,6 +51,7 @@ For unattended use, `TWOSECRET_PASSWORD` can provide the master password
 2secret history ITEM                 # previous passwords
 2secret favorite ITEM [--off]
 2secret move ITEM --to Work
+2secret merge KEEP OTHER [--take FIELD] [--both FIELD] [--dry-run]   # OTHER into KEEP, then OTHER to the trash
 2secret attach ITEM ./id-scan.pdf
 2secret attachment ITEM id-scan.pdf -o ./scan.pdf
 2secret delete ITEM [--permanent]
@@ -206,6 +207,8 @@ elsewhere*):
 2secret generate --pin 6 --count 3
 2secret strength 'correct horse battery staple'
 2secret watchtower [--breach-check]
+2secret watchtower --ignore ITEM weak [--reason "router takes no longer password"]
+2secret watchtower --unignore ITEM weak
 2secret import ~/Downloads/export.1pux [--vault Imported]
 2secret import bitwarden.json --format bitwarden
 2secret export backup.json           # password-protected (default)

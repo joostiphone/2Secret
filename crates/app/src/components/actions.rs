@@ -33,6 +33,7 @@ enum Action {
     Rename,
     Move,
     Duplicate,
+    Merge,
     ShareLink,
     Pick,
     Trash,
@@ -94,6 +95,7 @@ fn item_menu(id: &str) -> Option<(String, Vec<Entry>)> {
         entries.push(entry(Action::Rename, "type", t("item.rename"), 1));
         entries.push(entry(Action::Move, "folder", t("item.move"), 1));
         entries.push(entry(Action::Duplicate, "duplicate", t("item.duplicate"), 1));
+        entries.push(entry(Action::Merge, "merge", t("item.merge"), 1));
         entries.push(entry(Action::ShareLink, "share", t("link.menu"), 1));
     }
     entries.push(entry(Action::Pick, "check-square", t("pick.select"), 2));
@@ -199,6 +201,7 @@ fn run_for_item(id: &str, action: Action) {
                 toast(t("toast.duplicated"));
             }
         }
+        Action::Merge => *MODAL.write() = Some(Modal::MergeItem(id, None)),
         Action::ShareLink => *MODAL.write() = Some(Modal::ShareItem(id)),
         Action::Pick => {
             if NAV.peek().is_page() {
@@ -347,6 +350,18 @@ pub fn PickBar(trash: bool) -> Element {
                     onclick: move |_| *MODAL.write() = Some(Modal::MoveItems(picked())),
                     Icon { name: "folder", size: 16 }
                     span { {t("pick.move")} }
+                }
+                // Two picked: merge them into one.
+                if count == 2 {
+                    button { class: "btn small",
+                        onclick: move |_| {
+                            if let [a, b] = picked().as_slice() {
+                                *MODAL.write() = Some(Modal::MergeItem(a.clone(), Some(b.clone())));
+                            }
+                        },
+                        Icon { name: "merge", size: 16 }
+                        span { {t("pick.merge")} }
+                    }
                 }
                 button { class: "btn small danger", disabled: none,
                     onclick: move |_| {

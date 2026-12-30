@@ -6,6 +6,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::generator::GeneratorOptions;
 use crate::passkey::Passkey;
 use crate::util::{new_id, now, url_host};
+use crate::watchtower::IssueKind;
 
 /// Maximum size of a single attachment (before base64 encoding).
 pub const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
@@ -444,6 +445,21 @@ impl Attachment {
     }
 }
 
+/// A Watchtower warning the user chose to ignore for an item, for example a
+/// weak password that a device can't take any longer. It is stored with the
+/// item, encrypted, so it holds on every device and for everyone the vault
+/// is shared with. See [`Item::ignores`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct IgnoredIssue {
+    #[zeroize(skip)]
+    pub kind: IssueKind,
+    /// Why, in the user's words (may be empty).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    /// When it was ignored.
+    pub at: i64,
+}
+
 /// A decrypted vault item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct Item {
@@ -485,6 +501,9 @@ pub struct Item {
     /// The icon of the item's website (see [`crate::favicon`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<crate::favicon::WebsiteIcon>,
+    /// Watchtower warnings the user ignores for this item.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored_issues: Vec<IgnoredIssue>,
 }
 
 impl Item {
@@ -509,6 +528,7 @@ impl Item {
             attachments: Vec::new(),
             passkeys: Vec::new(),
             icon: None,
+            ignored_issues: Vec::new(),
         }
     }
 
@@ -667,6 +687,29 @@ impl Item {
             || hay(&self.notes)
             || hay(self.category.name())
             || self.fields.iter().any(|f| !f.kind.is_secret() && (hay(&f.value) || hay(&f.label)))
+    }
+
+    /// Whether Watchtower leaves this warning out for the item. A password
+    /// found in a data breach is never left out.
+    pub fn ignores(&self, kind: IssueKind) -> bool {
+        kind.can_ignore() && self.ignored_issues.iter().any(|i| i.kind == kind)
+    }
+
+    /// Forget the ignored warnings that were about something that changed
+    /// since `previous`: a weak password ignored is not the new password.
+    pub fn drop_stale_ignores(&mut self, previous: &Item) {
+        if self.ignored_issues.is_empty() {
+            return;
+        }
+        let password = self.password() != previous.password();
+        let expiry = crate::watchtower::item_expiry(self) != crate::watchtower::item_expiry(previous);
+        let website = self.urls != previous.urls;
+        self.ignored_issues.retain(|i| match i.kind {
+            IssueKind::Weak | IssueKind::Reused | IssueKind::Old => !password,
+            IssueKind::Expired | IssueKind::ExpiringSoon => !expiry,
+            IssueKind::InsecureWebsite => !website,
+            IssueKind::Breached => false,
+        });
     }
 
     /// Record a password change compared to `previous`, keeping history.

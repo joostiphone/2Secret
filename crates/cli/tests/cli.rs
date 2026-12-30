@@ -203,6 +203,54 @@ fn local_workflow() {
 }
 
 #[test]
+fn merge_and_ignore_warnings() {
+    let home = temp_home("merge");
+    create_local(&home);
+    let add = |title: &str, user: &str, password: &str, url: &str| {
+        cli(&home)
+            .args(["add", "login", "--title", title, "--username", user, "--password", password, "--url", url])
+            .assert()
+            .success();
+    };
+    add("Router", "admin", "admin", "http://router.example");
+    add("GitHub", "octo", "first-Vq8#mT2!zL5", "https://github.com");
+    add("GitHub import", "octo", "second-Vq8#mT2!zL5", "https://github.com/login");
+
+    // Ignore a weak password; a breach can't be ignored.
+    cli(&home).args(["watchtower"]).assert().success().stdout(predicate::str::contains("Weak passwords (1)"));
+    cli(&home).args(["watchtower", "--ignore", "Router", "weak", "--reason", "old firmware"]).assert().success();
+    cli(&home)
+        .args(["watchtower"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Weak passwords").not())
+        .stdout(predicate::str::contains("Ignored (1"))
+        .stdout(predicate::str::contains("old firmware"));
+    cli(&home).args(["watchtower", "--ignore", "Router", "breached"]).assert().failure();
+    cli(&home).args(["watchtower", "--ignore", "Router", "nonsense"]).assert().failure();
+    cli(&home).args(["watchtower", "--unignore", "Router", "weak"]).assert().success();
+    cli(&home).args(["watchtower"]).assert().success().stdout(predicate::str::contains("Weak passwords (1)"));
+
+    // Merge: a dry run changes nothing; then take the other password.
+    cli(&home)
+        .args(["merge", "GitHub", "GitHub import", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("password"));
+    cli(&home).args(["list"]).assert().success().stdout(predicate::str::contains("GitHub import"));
+    cli(&home).args(["merge", "GitHub", "GitHub import", "--take", "password"]).assert().success();
+    cli(&home)
+        .args(["get", "GitHub", "--field", "password"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("second-Vq8#mT2!zL5"));
+    cli(&home).args(["history", "GitHub"]).assert().success().stdout(predicate::str::contains("first-Vq8#mT2!zL5"));
+    cli(&home).args(["list"]).assert().success().stdout(predicate::str::contains("GitHub import").not());
+    cli(&home).args(["list", "--trash"]).assert().success().stdout(predicate::str::contains("GitHub import"));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
 fn generator_and_strength() {
     let home = temp_home("gen");
     cli(&home)

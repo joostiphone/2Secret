@@ -151,6 +151,55 @@ pub fn watchtower(ctx: &Ctx, breach_check: bool) -> Result<()> {
     if report.issues.is_empty() {
         println!("\nNo problems found. 🎉");
     }
+    if !report.ignored.is_empty() {
+        println!("\nIgnored ({}; show again with --unignore ITEM KIND)", report.ignored.len());
+        for i in &report.ignored {
+            let reason = session
+                .item(&i.item_id)
+                .and_then(|item| item.ignored_issues.iter().find(|x| x.kind == i.kind))
+                .map(|x| x.reason.as_str())
+                .filter(|r| !r.is_empty())
+                .map(|r| format!(" (\"{r}\")"))
+                .unwrap_or_default();
+            println!("  • {} – {}: {}{reason}", i.title, i.kind.id(), i.detail);
+        }
+    }
+    Ok(())
+}
+
+fn issue_kind(kind: &str) -> Result<IssueKind> {
+    IssueKind::parse(kind).ok_or_else(|| {
+        let kinds: Vec<&str> = IssueKind::ALL.iter().filter(|k| k.can_ignore()).map(|k| k.id()).collect();
+        anyhow!("unknown warning '{kind}'; use one of: {}", kinds.join(", "))
+    })
+}
+
+/// `2secret watchtower --ignore ITEM KIND [--reason …]`
+pub fn ignore_issue(ctx: &Ctx, item: &str, kind: &str, reason: Option<&str>) -> Result<()> {
+    let kind = issue_kind(kind)?;
+    let mut session = ctx.unlock()?;
+    let found = crate::items::find(&session, item, None)?;
+    let (id, title) = (found.id.clone(), found.title.clone());
+    session.ignore_issue(&id, kind, reason.unwrap_or(""))?;
+    ctx.after_write(&mut session)?;
+    eprintln!(
+        "Watchtower ignores '{}' for '{title}' (on all devices). Undo with: 2secret watchtower --unignore {} {}",
+        kind.id(),
+        &id[..8],
+        kind.id()
+    );
+    Ok(())
+}
+
+/// `2secret watchtower --unignore ITEM KIND`
+pub fn unignore_issue(ctx: &Ctx, item: &str, kind: &str) -> Result<()> {
+    let kind = issue_kind(kind)?;
+    let mut session = ctx.unlock()?;
+    let found = crate::items::find(&session, item, None)?;
+    let (id, title) = (found.id.clone(), found.title.clone());
+    session.unignore_issue(&id, kind)?;
+    ctx.after_write(&mut session)?;
+    eprintln!("Watchtower shows '{}' for '{title}' again.", kind.id());
     Ok(())
 }
 
