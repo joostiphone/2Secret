@@ -612,7 +612,8 @@ fn VaultsSection() -> Element {
                     }
                 }
             }
-            div { class: "settings-row",
+            // Three long buttons: on a phone they go on more lines.
+            div { class: "settings-row wrap",
                 button { class: "btn small", onclick: move |_| *MODAL.write() = Some(Modal::NewVault), Icon { name: "plus", size: 14 } {t("vault.new")} }
                 if FOLDER_VAULTS {
                     button { class: "btn small", onclick: move |_| crate::components::location::choose_folder_for(None),

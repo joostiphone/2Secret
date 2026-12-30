@@ -1,12 +1,12 @@
-2Secret 1.20.2
+2Secret 1.20.3
 
 WAT IS ER NIEUW
-- Mac: je kunt nu bestanden aan een item toevoegen. Tot nu toe was in het venster om bestanden te kiezen elk bestand grijs, zodat je er geen kon kiezen.
-- Op iPhone en iPad verandert er niets: alles is als in 1.20.1.
+- iPhone: in Instellingen staan de knoppen onder Kluizen nu op meer regels. De laatste, "Kluis van een WebDAV-server toevoegen", viel buiten het scherm.
+- Bijgewerkte bouwstenen.
 
 TEST ALSJEBLIEFT
-1. Op de Mac: open een item, kies Bewerken en klik onder Bijlagen op "Bestanden toevoegen". Kies een of meer bestanden van maximaal 5 MB, bewaar het item en kijk of de bestanden op je andere apparaten verschijnen.
-2. Kies een bestand groter dan 5 MB: 2Secret hoort te zeggen dat het te groot is en het niet toe te voegen.
+1. Op de iPhone: open Instellingen en kijk of alle drie de knoppen onder Kluizen op het scherm staan en of je erop kunt tikken.
+2. Voeg een bestand toe aan een item (Bewerken, Bijlagen), bewaar het en kijk of het bestand op je andere apparaten verschijnt.
 3. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
 4. Log in met een passkey via automatisch invullen, en vul een wachtwoord in Safari in met Face ID of Touch ID.
 
