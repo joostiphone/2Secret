@@ -41,9 +41,9 @@ is free, its source code is public, and you can host the sync server yourself.
 | 🔗 **Share via link** | Share an item with someone without 2Secret: an end-to-end encrypted link that expires (1 hour to 30 days), can be limited to a number of views and can ask for a password. |
 | 🆘 **Emergency access** | Trust someone with read access to your vaults for when you cannot give it: they ask, and get it after a waiting period you choose unless you deny it. |
 | 🗂️ **Vaults & sharing** | Multiple vaults; share a vault with other people on your server as *viewer*, *editor* or *manager*; a vault shared with you waits as an invitation, with the sharer's key fingerprint, until you accept it; leave or revoke access at any time. |
-| 🧾 **19 item types** | Logins, passwords, secure notes, credit cards, identities, bank accounts (IBAN/BIC), crypto wallets, software licenses, SSH keys, API credentials, databases, servers, Wi-Fi routers, e-mail accounts, passports, driver licenses, memberships, reward programs and documents – plus custom fields, tags, favorites and encrypted file attachments. |
+| 🧾 **19 item types** | Logins, passwords, secure notes, credit cards, identities, bank accounts (IBAN/BIC), crypto wallets, software licenses, SSH keys, API credentials, databases, servers, Wi-Fi routers, e-mail accounts, passports, driver licenses, memberships, reward programs and documents – plus custom fields, tags, favorites and encrypted file attachments. Two items for the same thing (say, after an import) can be merged into one, choosing per field where they differ; no password is lost. |
 | ⏱️ **One-time passwords** | Built-in TOTP authenticator (RFC 6238, SHA-1/256/512, Steam Guard) with live codes. Setup links (`otpauth://`) open 2Secret on Windows, Linux and Mac, the desktop apps read setup QR codes straight from the screen, and on iPhone and iPad QR codes scanned with the camera work too (*Set Up Codes In*). |
-| 🛡️ **Watchtower** | Finds weak, reused and old passwords, unencrypted (`http://`) sites, expired and expiring cards/documents, and – opt-in – passwords from data breaches via Have I Been Pwned (k-anonymity: only 5 hash characters leave your device). |
+| 🛡️ **Watchtower** | Finds weak, reused and old passwords, unencrypted (`http://`) sites, expired and expiring cards/documents, and – opt-in – passwords from data breaches via Have I Been Pwned (k-anonymity: only 5 hash characters leave your device). A warning you can't act on (a router that takes no longer password) can be ignored for that item, with a reason; it is saved with the item, so it holds on every device, and comes back when the password changes. A breached password can't be ignored. |
 | 📊 **Dashboard** | After unlocking: your favourites, recent changes, vaults and security score at a glance, without showing any secrets. Or start with all items, favourites or Watchtower. |
 | 🎲 **Password generator** | Random passwords, memorable passphrases (EFF wordlist) and PINs with entropy and strength estimates (zxcvbn). In the item editor each password can have its own rules (length, character sets), which the item keeps for the next new password. SSH Key items can generate a new key pair (OpenSSH format): 4096-bit RSA, or Ed25519. |
 | 🔄 **Sync** | Offline-first; automatic sync with conflict resolution (no password is ever lost – the losing version goes into the password history). |
@@ -255,7 +255,10 @@ Windows, Linux, BSD, iOS, het web en je browser.
   om ze in te stellen rechtstreeks van je scherm.
 - **Watchtower:** waarschuwt voor zwakke, hergebruikte en oude wachtwoorden,
   onbeveiligde websites, verlopen passen en (optioneel) gelekte wachtwoorden
-  via Have I Been Pwned.
+  via Have I Been Pwned. Een waarschuwing waar je niets aan kunt doen, negeer
+  je per item, met een reden; een gelekt wachtwoord kun je niet negeren.
+- **Items samenvoegen:** twee items voor hetzelfde (bijvoorbeeld na een
+  import) voeg je samen tot één, en waar ze verschillen kies je per veld.
 - **Wachtwoordgenerator** voor willekeurige wachtwoorden, wachtwoordzinnen en
   pincodes, en nieuwe SSH-sleutels (RSA van 4096 bits of Ed25519) in SSH-sleutel-items.
 - **Synchronisatie** tussen al je apparaten via je eigen server, ook offline

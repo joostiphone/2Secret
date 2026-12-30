@@ -13,13 +13,14 @@ use crate::crypto::{
     decrypt, decrypt_json, derive_keys, encrypt, encrypt_json, AccountPublicKeys, DerivedKeys, EncString,
     EncryptedKeyset, KdfParams, Keyset, PublicKey, SecretKey, SymmetricKey, WrappedKey,
 };
-use crate::item::{Category, Item, ItemSummary};
+use crate::item::{Category, IgnoredIssue, Item, ItemSummary};
 use crate::passkey::Passkey;
 use crate::profile::{
     aad, ancestor_key_id, AccountRecord, ItemRecord, KeyChange, KnownAccount, MovedTo, Profile, Role, ServerLink,
     SyncState, VaultLocation, VaultMeta, VaultRecord, PROFILE_FORMAT, PROFILE_VERSION, RETIRED_KEYS,
 };
 use crate::util::{b64, new_id, normalize_email, now, random_bytes, unb64, url_matches};
+use crate::watchtower::IssueKind;
 use crate::{Error, Result};
 
 /// Minimum length of a master password.
@@ -1096,6 +1097,7 @@ impl Session {
         self.writable_vault(&vault_id)?;
         item.normalize();
         item.track_password_change(&previous);
+        item.drop_stale_ignores(&previous);
         item.created_at = previous.created_at;
         item.updated_at = now().max(previous.updated_at + 1);
         item.modified_at = (!by_user).then(|| previous.modified());
@@ -1118,6 +1120,33 @@ impl Session {
         let mut item = item.clone();
         item.icon = Some(icon);
         // Not a change of the user's: "Modified" stays.
+        self.save_item(item, false)
+    }
+
+    /// Ignore a Watchtower warning for an item, with an optional reason. It
+    /// is stored in the item, so it holds on every device and for everyone
+    /// the vault is shared with, until the password, the expiry date or the
+    /// website it was about changes (see [`Item::drop_stale_ignores`]).
+    pub fn ignore_issue(&mut self, id: &str, kind: IssueKind, reason: &str) -> Result<()> {
+        if !kind.can_ignore() {
+            return Err(Error::invalid("a password found in a data breach can't be ignored: change it"));
+        }
+        let mut item = self.item(id).cloned().ok_or_else(|| Error::not_found(format!("item {id}")))?;
+        item.ignored_issues.retain(|i| i.kind != kind);
+        item.ignored_issues.push(IgnoredIssue { kind, reason: reason.trim().to_string(), at: now() });
+        item.ignored_issues.sort_by_key(|i| i.kind);
+        // Not a change to what the item holds: "Modified" stays.
+        self.save_item(item, false)
+    }
+
+    /// Show an ignored Watchtower warning again.
+    pub fn unignore_issue(&mut self, id: &str, kind: IssueKind) -> Result<()> {
+        let item = self.item(id).ok_or_else(|| Error::not_found(format!("item {id}")))?;
+        if !item.ignored_issues.iter().any(|i| i.kind == kind) {
+            return Ok(());
+        }
+        let mut item = item.clone();
+        item.ignored_issues.retain(|i| i.kind != kind);
         self.save_item(item, false)
     }
 
@@ -1196,6 +1225,38 @@ impl Session {
         Ok(new_id)
     }
 
+    /// Merge `other_id` into `keep_id` (see [`crate::merge`]): `keep_id`
+    /// gets what the other item has, with `picks` deciding where both have
+    /// a different value, and the other item goes to the trash.
+    pub fn merge_into(
+        &mut self,
+        keep_id: &str,
+        other_id: &str,
+        picks: &HashMap<String, crate::merge::Pick>,
+    ) -> Result<()> {
+        if keep_id == other_id {
+            return Err(Error::invalid("an item can't be merged with itself"));
+        }
+        let keep = self.item(keep_id).cloned().ok_or_else(|| Error::not_found(format!("item {keep_id}")))?;
+        let other = self.item(other_id).cloned().ok_or_else(|| Error::not_found(format!("item {other_id}")))?;
+        if keep.is_trashed() || other.is_trashed() {
+            return Err(Error::invalid("restore the item from the trash first"));
+        }
+        let keep_vault = self.item_vault(keep_id).map(str::to_string).unwrap_or_default();
+        let other_vault = self.item_vault(other_id).map(str::to_string).unwrap_or_default();
+        self.writable_vault(&keep_vault)?;
+        self.writable_vault(&other_vault)?;
+        // Not `save_item`: the merged item keeps the earliest creation date
+        // and, for the other item's password, when that one was set.
+        let mut merged = crate::merge::merge(&keep, &other, picks);
+        merged.normalize();
+        merged.drop_stale_ignores(&keep);
+        merged.updated_at = now().max(keep.updated_at + 1);
+        merged.modified_at = None;
+        self.store_item(&keep_vault, merged)?;
+        self.trash_item(other_id)
+    }
+
     /// Create a copy of an item in the same vault.
     pub fn duplicate_item(&mut self, id: &str) -> Result<String> {
         let vault = self.item_vault(id).map(|s| s.to_string()).ok_or_else(|| Error::not_found(format!("item {id}")))?;
@@ -1204,6 +1265,7 @@ impl Session {
         copy.title = format!("{} (copy)", copy.title);
         copy.created_at = 0;
         copy.password_history.clear();
+        copy.ignored_issues.clear();
         self.add_item(&vault, copy)
     }
 
@@ -1523,6 +1585,80 @@ pub(crate) mod tests {
         let s2 = Session::open_with_account_key(s.profile().clone(), ak).unwrap();
         assert_eq!(s2.vaults().len(), 1);
         assert!(Session::open_with_account_key(s.profile().clone(), SymmetricKey::generate()).is_err());
+    }
+
+    #[test]
+    fn ignored_watchtower_warnings() {
+        use crate::watchtower::{analyze, IssueKind};
+        let (mut s, _) = new_session();
+        let v = s.default_vault_id().unwrap();
+        let id = s.add_item(&v, Item::login("Router", "admin", "admin", Some("http://router.example"))).unwrap();
+        let modified = s.item(&id).unwrap().modified();
+        let report = analyze(s.all_items(), &HashMap::new(), None);
+        assert_eq!(report.count(IssueKind::Weak), 1);
+        let score = report.score;
+
+        s.ignore_issue(&id, IssueKind::Weak, " can't change it ").unwrap();
+        s.ignore_issue(&id, IssueKind::InsecureWebsite, "").unwrap();
+        let item = s.item(&id).unwrap();
+        assert_eq!(item.ignored_issues[0].reason, "can't change it");
+        assert_eq!(item.modified(), modified, "ignoring is no change to the item");
+        let report = analyze(s.all_items(), &HashMap::new(), None);
+        assert_eq!(report.count(IssueKind::Weak), 0);
+        assert_eq!(report.ignored.len(), 2);
+        assert!(report.score > score);
+        // A breached password can't be ignored, and a breach is never left out.
+        assert!(s.ignore_issue(&id, IssueKind::Breached, "").is_err());
+        let breached = HashMap::from([(id.clone(), 3)]);
+        assert_eq!(analyze(s.all_items(), &breached, None).count(IssueKind::Breached), 1);
+
+        s.unignore_issue(&id, IssueKind::InsecureWebsite).unwrap();
+        assert_eq!(analyze(s.all_items(), &HashMap::new(), None).count(IssueKind::InsecureWebsite), 1);
+
+        // A new password is not the weak one that was ignored.
+        let mut item = s.item(&id).unwrap().clone();
+        item.set_value("password", "admin2");
+        s.update_item(item).unwrap();
+        assert!(s.item(&id).unwrap().ignored_issues.is_empty());
+        assert_eq!(analyze(s.all_items(), &HashMap::new(), None).count(IssueKind::Weak), 1);
+
+        // Ignored warnings travel with the item (and so sync, encrypted).
+        s.ignore_issue(&id, IssueKind::Weak, "").unwrap();
+        let json = serde_json::to_string(s.item(&id).unwrap()).unwrap();
+        let back: Item = serde_json::from_str(&json).unwrap();
+        assert!(back.ignores(IssueKind::Weak));
+        // Items saved by versions without it still load.
+        let old: Item = serde_json::from_str(&json.replace("ignored_issues", "something_new")).unwrap();
+        assert!(old.ignored_issues.is_empty());
+    }
+
+    #[test]
+    fn merge_items_into_one() {
+        let (mut s, _) = new_session();
+        let v = s.default_vault_id().unwrap();
+        let keep = s.add_item(&v, Item::login("GitHub", "me", "first-password", Some("https://github.com"))).unwrap();
+        let mut dup = Item::login("GitHub 2", "", "second-password", Some("https://github.com/login"));
+        dup.tags = vec!["dev".into()];
+        dup.created_at = 1_000;
+        dup.password_changed_at = Some(2_000);
+        let other = s.add_item(&v, dup).unwrap();
+        assert!(s.merge_into(&keep, &keep, &HashMap::new()).is_err());
+
+        let conflicts = crate::merge::conflicts(s.item(&keep).unwrap(), s.item(&other).unwrap());
+        assert_eq!(conflicts.len(), 2);
+        let picks = HashMap::from([("password".to_string(), crate::merge::Pick::Other)]);
+        s.merge_into(&keep, &other, &picks).unwrap();
+        let merged = s.item(&keep).unwrap();
+        assert_eq!(merged.title, "GitHub");
+        assert_eq!(merged.password(), Some("second-password"));
+        assert_eq!(merged.password_history[0].value, "first-password");
+        assert_eq!(merged.urls.len(), 2);
+        assert_eq!(merged.tags, vec!["dev"]);
+        assert_eq!(merged.created_at, 1_000);
+        assert_eq!(merged.password_changed_at, Some(2_000), "the other password is as old as it was");
+        // The other one is in the trash, not gone.
+        assert!(s.item(&other).unwrap().is_trashed());
+        assert!(s.merge_into(&keep, &other, &HashMap::new()).is_err());
     }
 
     #[test]

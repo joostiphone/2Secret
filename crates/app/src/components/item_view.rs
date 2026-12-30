@@ -3,6 +3,7 @@
 use dioxus::prelude::*;
 use twosecret_core::item::{Field, FieldKind};
 use twosecret_core::strength::{estimate, StrengthLevel};
+use twosecret_core::watchtower::IssueKind;
 
 use crate::components::widgets::*;
 use crate::i18n::{category_name, field_label, t};
@@ -23,14 +24,16 @@ pub fn ItemView(id: String) -> Element {
     let can_write = vault.as_ref().is_some_and(|v| v.role.can_write());
     let vault_name = vault.map(|v| v.name).unwrap_or_default();
     let small_rsa = twosecret_core::ssh::rsa_too_small(&item);
+    // Warnings ignored in Watchtower are not shown here either.
     let reused = item
         .password()
+        .filter(|_| !item.ignores(IssueKind::Reused))
         .map(|pw| s.all_items().filter(|(_, o)| o.id != item.id && !o.is_trashed() && o.password() == Some(pw)).count())
         .unwrap_or(0);
     drop(session);
 
-    let weak =
-        item.password().map(|pw| estimate(pw, &[item.title.as_str()]).level <= StrengthLevel::Weak).unwrap_or(false);
+    let weak = !item.ignores(IssueKind::Weak)
+        && item.password().map(|pw| estimate(pw, &[item.title.as_str()]).level <= StrengthLevel::Weak).unwrap_or(false);
     let breached = BREACHES.read().as_ref().and_then(|b| b.get(&item.id).copied());
     let trashed = item.is_trashed();
     let fav = item.favorite;
@@ -106,6 +109,14 @@ pub fn ItemView(id: String) -> Element {
                                     },
                                     Icon { name: "duplicate", size: 16 }
                                     {t("item.duplicate")}
+                                }
+                                button {
+                                    onclick: {
+                                        let id = id_menu.clone();
+                                        move |_| { menu.set(false); *MODAL.write() = Some(Modal::MergeItem(id.clone(), None)); }
+                                    },
+                                    Icon { name: "merge", size: 16 }
+                                    {t("item.merge")}
                                 }
                                 button {
                                     onclick: {

@@ -1,13 +1,14 @@
-2Secret 1.20.3
+2Secret 1.21.0
 
 WHAT'S NEW
-- iPhone: in Settings, the buttons under Vaults now go on more lines. The last one, "Add a vault from a WebDAV server", fell off the screen.
-- Updated building blocks.
+- Merge two items into one, for example the same login saved twice or brought in twice by an import. Open an item, tap the "..." menu and choose "Merge with...", or select two items in the list and tap "Merge". Where the two differ (title, password, a field), you choose per field: this one, the other one, or both. Websites, tags, notes, attachments and passkeys are combined, a password you don't keep goes to the password history, and the other item goes to the trash.
+- Watchtower: ignore a warning for one item, with a reason, for example a weak password on a router that can't take a longer one. It no longer counts in the score and shows under "Ignored warnings", where "Show again" undoes it. It syncs with the item, so it holds on all your devices and for everyone you share the vault with. A password found in a data breach can't be ignored.
 
 PLEASE TEST
-1. On the iPhone: open Settings and check that all three buttons under Vaults are on the screen and can be tapped.
-2. Add a file to an item (Edit, Attachments), save it, and check that the file shows on your other devices.
-3. Syncing with your other devices: add or change an item on one device and check it shows on the other.
-4. Sign in with a passkey through AutoFill, and AutoFill a password in Safari with Face ID or Touch ID.
+1. Merge two items: make two logins for the same website with different passwords, merge them, and pick the other password. Check that the merged item has both websites, that the old password is in the password history, and that the other item is in the trash.
+2. Also try merging by selecting two items in the list and tapping "Merge", and try "Keep ... instead".
+3. In Watchtower, open a list (for example Weak passwords), tap "Ignore" next to an item and give a reason. Check that the score goes up and the warning shows under "Ignored warnings" on your other devices too. Then tap "Show again".
+4. Change the password of an item with an ignored warning: the warning should come back if the new password is weak too.
+5. Syncing with your other devices: add or change an item on one device and check it shows on the other.
 
 Found something? Take a screenshot and share it as beta feedback, or send feedback from the TestFlight app.

@@ -38,7 +38,8 @@ target including `wasm32-unknown-unknown`.
 | `generator`, `wordlist`, `strength` | Password/passphrase/PIN generator, EFF wordlist, zxcvbn strength |
 | `totp` | RFC 6238 TOTP, `otpauth://` parsing, Steam Guard |
 | `ssh` | SSH key generation (OpenSSH format, 4096-bit RSA or Ed25519) for SSH Key items, and the size check behind the tip for small RSA keys |
-| `watchtower` | Security audit and Have I Been Pwned k-anonymity helpers |
+| `watchtower` | Security audit (leaving out the warnings ignored per item, `Item::ignored_issues`) and Have I Been Pwned k-anonymity helpers |
+| `merge` | Merging two items into one at the user's request: the fields that differ (`conflicts`) and the result of the choices (`merge`) |
 | `import`, `export` | 1Password, Bitwarden, KeePass, CSV importers; JSON/CSV/encrypted export |
 | `secret_ref` | `2s://` references, template injection |
 | `agent` | Agent Access: the socket protocol, agent identity (Ed25519), consent (`Ask`, grants, the encrypted store and log) and running requests against a `Session` |

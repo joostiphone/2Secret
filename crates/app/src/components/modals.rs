@@ -30,6 +30,8 @@ pub fn ModalHost() -> Element {
         Some(Modal::AttachWebDav) => rsx! { crate::components::location::AttachWebDavModal {} },
         Some(Modal::MoveItem(id)) => rsx! { MoveItemModal { ids: vec![id] } },
         Some(Modal::MoveItems(ids)) => rsx! { MoveItemModal { ids } },
+        Some(Modal::MergeItem(id, other)) => rsx! { crate::components::merge::MergeItemModal { id, other } },
+        Some(Modal::IgnoreIssue(id, kind)) => rsx! { crate::components::watchtower::IgnoreIssueModal { id, kind } },
         Some(Modal::RenameItem(id)) => rsx! { RenameItemModal { id } },
         Some(Modal::ShareItem(id)) => rsx! { ShareItemModal { id } },
         Some(Modal::DeleteItem(id)) => rsx! { DeleteItemModal { id } },

@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.21.0
+
+- Watchtower: a warning can be ignored for one item, with a reason, for
+  example a weak password on a router that takes no longer one (#27). The
+  item then no longer counts for that warning or in the score, and the
+  warning is listed under *Ignored warnings*, where *Show again* undoes it.
+  It is saved in the item, end-to-end encrypted, so it holds on every
+  device and for everyone the vault is shared with (it is about the item,
+  not about one person's view of it). It ends by itself when what it was
+  about changes: the password (weak, reused, old), the expiry date (expired,
+  expiring soon) or the websites (unsecured website). A password found in a
+  data breach can't be ignored. On the command line:
+  `2secret watchtower --ignore ITEM KIND [--reason …]` and `--unignore`.
+  A device with an older version that changes the item drops the ignore.
+- Items can be merged (#26): *Merge with…* in an item's menu, or *Merge*
+  with two items picked in the list. The item kept gets what the other one
+  has: fields it lacks, websites, tags, notes, attachments, passkeys and
+  password history. Where both have a different value (the title, the
+  password, a field), you choose per field: this one, the other one, or
+  both. A password not kept goes to the password history, and the other
+  item goes to the trash. On the command line:
+  `2secret merge KEEP OTHER [--take FIELD] [--both FIELD] [--dry-run]`.
+
 ## 1.20.3
 
 - Settings on a phone: the buttons under Vaults now go on more lines. The

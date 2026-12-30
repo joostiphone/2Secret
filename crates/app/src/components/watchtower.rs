@@ -1,8 +1,11 @@
 //! Watchtower: security dashboard.
 
 use dioxus::prelude::*;
-use twosecret_core::watchtower::{analyze, IssueKind, Report};
+use std::collections::HashSet;
 
+use twosecret_core::watchtower::{analyze, Issue, IssueKind, Report};
+
+use crate::components::widgets::ModalFrame;
 use crate::i18n::{issue_desc, issue_title, t};
 use crate::icons::{either, Icon};
 use crate::state::*;
@@ -141,13 +144,113 @@ fn ScoreScale(score: u32) -> Element {
     }
 }
 
+/// Open an item from a Watchtower list.
+fn open_item(id: &str) {
+    *NAV.write() = Nav::All;
+    clear_search();
+    *SELECTED.write() = Some(id.to_string());
+    *PANE.write() = Pane::Detail;
+}
+
+/// Ignore a Watchtower warning for an item, with an optional reason.
+#[component]
+pub fn IgnoreIssueModal(id: String, kind: IssueKind) -> Element {
+    let mut reason = use_signal(String::new);
+    let title = SESSION.peek().as_ref().and_then(|s| s.item(&id).map(|i| i.title.clone())).unwrap_or_default();
+    let ignore = move || {
+        let why = reason();
+        if mutate(|s| s.ignore_issue(&id, kind, &why)).is_some() {
+            toast(t("toast.ignored"));
+            *MODAL.write() = None;
+        }
+    };
+    let ignore_key = ignore.clone();
+    let ignore_click = ignore;
+    rsx! {
+        ModalFrame { title: t("wt.ignore_title"),
+            footer: rsx! {
+                button { class: "btn", onclick: move |_| *MODAL.write() = None, {t("common.cancel")} }
+                button { class: "btn primary", onclick: move |_| ignore_click(),
+                    Icon { name: "eye-off", size: 16 }
+                    {t("wt.ignore")}
+                }
+            },
+            p { {t("wt.ignore_text").replace("{title}", &title).replace("{issue}", issue_title(kind))} }
+            p { class: "muted small", {t("wt.ignore_until")} }
+            label { class: "label", {t("wt.reason")} }
+            input { class: "input", value: "{reason}", autofocus: true, autocapitalize: "sentences",
+                placeholder: t("wt.reason_hint"),
+                oninput: move |e| reason.set(e.value()),
+                onkeydown: move |e: KeyboardEvent| {
+                    if e.key() == Key::Enter {
+                        ignore_key();
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// Ignored warnings, each with its reason and a button to show it again.
+#[component]
+fn IgnoredList(issues: Vec<(Issue, String)>, with_kind: bool, writable: HashSet<String>) -> Element {
+    rsx! {
+        for (issue , reason) in issues {
+            div { class: "issue-card", key: "{issue.item_id}-{issue.kind.id()}",
+                onclick: { let id = issue.item_id.clone(); move |_| open_item(&id) },
+                Icon { name: "eye-off", size: 18 }
+                div { class: "grow", style: "min-width:0",
+                    div { style: "font-weight:600", "{issue.title}" }
+                    div { class: "small muted",
+                        if with_kind { "{issue_title(issue.kind)} · " }
+                        "{issue.detail}"
+                    }
+                    if !reason.is_empty() {
+                        div { class: "small", "“{reason}”" }
+                    }
+                }
+                if writable.contains(&issue.vault_id) {
+                    button { class: "btn ghost small",
+                        onclick: {
+                            let (id, kind) = (issue.item_id.clone(), issue.kind);
+                            move |e: MouseEvent| {
+                                e.stop_propagation();
+                                if mutate(|s| s.unignore_issue(&id, kind)).is_some() {
+                                    toast(t("toast.unignored"));
+                                }
+                            }
+                        },
+                        Icon { name: "eye", size: 15 }
+                        span { {t("wt.unignore")} }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 pub fn WatchtowerPage(kind: Option<IssueKind>) -> Element {
     let mut checking = use_signal(|| false);
+    let mut show_ignored = use_signal(|| false);
     let breaches = BREACHES.read().clone();
     let session = SESSION.read();
     let Some(s) = session.as_ref() else { return rsx! {} };
     let report = analyze(s.all_items(), &breaches.clone().unwrap_or_default(), None);
+    // Where this person can ignore a warning (or show it again).
+    let writable: HashSet<String> = s.vaults().into_iter().filter(|v| v.role.can_write()).map(|v| v.id).collect();
+    let ignored: Vec<(Issue, String)> = report
+        .ignored
+        .iter()
+        .map(|i| {
+            let reason = s
+                .item(&i.item_id)
+                .and_then(|item| item.ignored_issues.iter().find(|x| x.kind == i.kind))
+                .map(|x| x.reason.clone())
+                .unwrap_or_default();
+            (i.clone(), reason)
+        })
+        .collect();
     drop(session);
     let score = report.score;
     let (words, _) = rating(&report);
@@ -216,6 +319,22 @@ pub fn WatchtowerPage(kind: Option<IssueKind>) -> Element {
                                 }
                             }
                         }
+                        if !ignored.is_empty() {
+                            div { class: "section",
+                                div { class: "issue-card", onclick: move |_| show_ignored.toggle(),
+                                    Icon { name: "eye-off", size: 20 }
+                                    div { class: "grow",
+                                        div { style: "font-weight:600", {t("wt.ignored")} }
+                                        div { class: "small muted", {t("wt.ignored_desc")} }
+                                    }
+                                    div { class: "issue-count muted", "{ignored.len()}" }
+                                    Icon { name: either(show_ignored(), "chevron-down", "chevron-right"), size: 16 }
+                                }
+                                if show_ignored() {
+                                    IgnoredList { issues: ignored.clone(), with_kind: true, writable: writable.clone() }
+                                }
+                            }
+                        }
                         div { class: "section",
                             div { class: "settings-row",
                                 div { class: "k",
@@ -232,23 +351,45 @@ pub fn WatchtowerPage(kind: Option<IssueKind>) -> Element {
                     Some(k) => rsx! {
                         h2 { style: "margin-top:0", {issue_title(k)} }
                         p { class: "muted", {issue_desc(k)} }
+                        if !k.can_ignore() && report.count(k) > 0 {
+                            p { class: "muted small", {t("wt.breached_no_ignore")} }
+                        }
                         if report.count(k) == 0 {
                             div { class: "empty", Icon { name: "check", size: 40 } p { {t("wt.none")} } }
                         } else {
                             div { class: "section",
                                 for issue in report.of_kind(k).into_iter().cloned() {
                                     div { class: "issue-card", key: "{issue.item_id}",
-                                        onclick: move |_| {
-                                            *NAV.write() = Nav::All;
-                                            clear_search();
-                                            *SELECTED.write() = Some(issue.item_id.clone());
-                                            *PANE.write() = Pane::Detail;
-                                        },
-                                        div { class: "grow",
+                                        onclick: { let id = issue.item_id.clone(); move |_| open_item(&id) },
+                                        div { class: "grow", style: "min-width:0",
                                             div { style: "font-weight:600", "{issue.title}" }
                                             div { class: "small muted", "{issue.detail}" }
                                         }
+                                        if k.can_ignore() && writable.contains(&issue.vault_id) {
+                                            button { class: "btn ghost small", title: t("wt.ignore"),
+                                                onclick: {
+                                                    let id = issue.item_id.clone();
+                                                    move |e: MouseEvent| {
+                                                        e.stop_propagation();
+                                                        *MODAL.write() = Some(Modal::IgnoreIssue(id.clone(), k));
+                                                    }
+                                                },
+                                                Icon { name: "eye-off", size: 15 }
+                                                span { {t("wt.ignore")} }
+                                            }
+                                        }
                                         Icon { name: "chevron-right", size: 16 }
+                                    }
+                                }
+                            }
+                        }
+                        {
+                            let of_kind: Vec<(Issue, String)> = ignored.iter().filter(|(i, _)| i.kind == k).cloned().collect();
+                            rsx! {
+                                if !of_kind.is_empty() {
+                                    h3 { {t("wt.ignored")} " ({of_kind.len()})" }
+                                    div { class: "section",
+                                        IgnoredList { issues: of_kind, with_kind: false, writable: writable.clone() }
                                     }
                                 }
                             }

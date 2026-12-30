@@ -166,6 +166,11 @@ pub enum Modal {
     /// Add a vault that is on a WebDAV server.
     AttachWebDav,
     MoveItem(String),
+    /// Merge another item into this one; the other one when already chosen
+    /// (two items picked in the list).
+    MergeItem(String, Option<String>),
+    /// Ignore a Watchtower warning for an item.
+    IgnoreIssue(String, IssueKind),
     /// Move several items (picked in the list) to another vault.
     MoveItems(Vec<String>),
     RenameItem(String),

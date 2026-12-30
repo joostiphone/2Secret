@@ -68,6 +68,19 @@ impl IssueKind {
         }
     }
 
+    /// Whether the warning can be ignored for an item (see
+    /// [`Item::ignores`]): all but a password found in a data breach, which
+    /// has to be changed.
+    pub fn can_ignore(&self) -> bool {
+        *self != IssueKind::Breached
+    }
+
+    /// Look a kind up by its [`id`](Self::id) (`weak`, `insecure_website`, …).
+    pub fn parse(id: &str) -> Option<IssueKind> {
+        let id = id.trim().to_lowercase().replace('-', "_");
+        IssueKind::ALL.into_iter().find(|k| k.id() == id)
+    }
+
     /// Penalty used for the overall score.
     fn weight(&self) -> f64 {
         match self {
@@ -94,6 +107,10 @@ pub struct Issue {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Report {
     pub issues: Vec<Issue>,
+    /// Warnings the user ignores for an item ([`Item::ignores`]): not in
+    /// `issues` and not in the score, listed so they can be looked at again.
+    #[serde(default)]
+    pub ignored: Vec<Issue>,
     /// 0 – 1000, higher is better.
     pub score: u32,
     pub items_checked: usize,
@@ -187,7 +204,6 @@ pub fn analyze<'a>(
     for (vault_id, item) in &items {
         let mut found: Vec<(IssueKind, String)> = Vec::new();
         let mut push = |kind: IssueKind, detail: String| found.push((kind, detail));
-        let mut item_penalty: f64 = 0.0;
 
         if let Some(pw) = item.password() {
             report.passwords_checked += 1;
@@ -199,17 +215,14 @@ pub fn analyze<'a>(
             let s = estimate(pw, &inputs);
             if s.level <= StrengthLevel::Weak {
                 push(IssueKind::Weak, format!("{} – crackable in {}", s.level.label(), s.crack_time));
-                item_penalty = item_penalty.max(IssueKind::Weak.weight());
             }
             if let Some(count) = breached.get(&item.id) {
                 push(IssueKind::Breached, format!("seen {count} times in data breaches"));
-                item_penalty = item_penalty.max(IssueKind::Breached.weight());
             }
             let changed = item.password_changed_at.unwrap_or(item.created_at);
             if changed > 0 && at - changed > OLD_PASSWORD_DAYS * 86_400 {
                 let years = (at - changed) / (365 * 86_400);
                 push(IssueKind::Old, format!("unchanged for more than {years} years"));
-                item_penalty = item_penalty.max(IssueKind::Old.weight());
             }
         }
 
@@ -222,7 +235,6 @@ pub fn analyze<'a>(
                     && !host.starts_with("10.")
                 {
                     push(IssueKind::InsecureWebsite, url.clone());
-                    item_penalty = item_penalty.max(IssueKind::InsecureWebsite.weight());
                 }
             }
         }
@@ -231,21 +243,26 @@ pub fn analyze<'a>(
             let (y, m, d, ..) = civil_from_unix(expiry - 86_400);
             if expiry <= at {
                 push(IssueKind::Expired, format!("expired on {y:04}-{m:02}-{d:02}"));
-                item_penalty = item_penalty.max(IssueKind::Expired.weight());
             } else if expiry - at < EXPIRY_WARNING_DAYS * 86_400 {
                 push(IssueKind::ExpiringSoon, format!("expires on {y:04}-{m:02}-{d:02}"));
-                item_penalty = item_penalty.max(IssueKind::ExpiringSoon.weight());
             }
         }
 
+        let mut item_penalty: f64 = 0.0;
         for (kind, detail) in found {
-            report.issues.push(Issue {
+            let issue = Issue {
                 kind,
                 item_id: item.id.clone(),
                 vault_id: vault_id.to_string(),
                 title: item.title.clone(),
                 detail,
-            });
+            };
+            if item.ignores(kind) {
+                report.ignored.push(issue);
+            } else {
+                item_penalty = item_penalty.max(kind.weight());
+                report.issues.push(issue);
+            }
         }
         penalty += item_penalty;
         weighted_items += 1.0;
@@ -255,18 +272,25 @@ pub fn analyze<'a>(
         for (vault_id, item) in group {
             let others: Vec<&str> =
                 group.iter().filter(|(_, o)| o.id != item.id).map(|(_, o)| o.title.as_str()).collect();
-            report.issues.push(Issue {
+            let issue = Issue {
                 kind: IssueKind::Reused,
                 item_id: item.id.clone(),
                 vault_id: vault_id.to_string(),
                 title: item.title.clone(),
                 detail: format!("also used by {}", others.join(", ")),
-            });
-            penalty += IssueKind::Reused.weight() * 0.5;
+            };
+            if item.ignores(IssueKind::Reused) {
+                report.ignored.push(issue);
+            } else {
+                report.issues.push(issue);
+                penalty += IssueKind::Reused.weight() * 0.5;
+            }
         }
     }
 
-    report.issues.sort_by(|a, b| a.kind.cmp(&b.kind).then(a.title.to_lowercase().cmp(&b.title.to_lowercase())));
+    let order = |a: &Issue, b: &Issue| a.kind.cmp(&b.kind).then(a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    report.issues.sort_by(order);
+    report.ignored.sort_by(order);
     report.score = if weighted_items == 0.0 {
         1000
     } else {

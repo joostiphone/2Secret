@@ -98,6 +98,23 @@ enum Command {
         to: String,
     },
 
+    /// Merge OTHER into KEEP: KEEP gets OTHER's fields, websites, tags,
+    /// notes, attachments, passkeys and passwords; OTHER goes to the trash.
+    /// Where both have a different value, KEEP's stays unless you choose.
+    Merge {
+        keep: String,
+        other: String,
+        /// Take OTHER's value of this field (or `title`).
+        #[arg(long, value_name = "FIELD")]
+        take: Vec<String>,
+        /// Keep both values of this field: OTHER's goes in an extra field.
+        #[arg(long, value_name = "FIELD")]
+        both: Vec<String>,
+        /// Only show where they differ.
+        #[arg(long)]
+        dry_run: bool,
+    },
+
     /// Mark an item as favorite.
     Favorite {
         item: String,
@@ -178,6 +195,16 @@ enum Command {
         /// Also check passwords against Have I Been Pwned (k-anonymity).
         #[arg(long)]
         breach_check: bool,
+        /// Ignore a warning for an item: weak, reused, old, expired,
+        /// expiring_soon or insecure_website (a breached password can't be).
+        #[arg(long, num_args = 2, value_names = ["ITEM", "KIND"], conflicts_with = "unignore")]
+        ignore: Option<Vec<String>>,
+        /// Why the warning is ignored (with --ignore).
+        #[arg(long, requires = "ignore")]
+        reason: Option<String>,
+        /// Show an ignored warning again.
+        #[arg(long, num_args = 2, value_names = ["ITEM", "KIND"])]
+        unignore: Option<Vec<String>>,
     },
 
     /// Import from 1Password, Bitwarden, LastPass, Chrome, Firefox, KeePass, …
@@ -367,6 +394,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Restore { item } => items::restore(&ctx, &item),
         Command::EmptyTrash => items::empty_trash(&ctx),
         Command::Move { item, to } => items::move_item(&ctx, &item, &to),
+        Command::Merge { keep, other, take, both, dry_run } => items::merge(&ctx, &keep, &other, &take, &both, dry_run),
         Command::Favorite { item, off } => items::favorite(&ctx, &item, !off),
         Command::History { item } => items::history(&ctx, &item),
         Command::Totp { item } => items::totp(&ctx, &item),
@@ -380,7 +408,11 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Run { env_file, command } => tools::run_command(&ctx, &env_file, &command),
         Command::Generate(args) => tools::generate(&ctx, args),
         Command::Strength { password } => tools::strength(&ctx, password),
-        Command::Watchtower { breach_check } => tools::watchtower(&ctx, breach_check),
+        Command::Watchtower { breach_check, ignore, reason, unignore } => match (ignore, unignore) {
+            (Some(args), _) => tools::ignore_issue(&ctx, &args[0], &args[1], reason.as_deref()),
+            (_, Some(args)) => tools::unignore_issue(&ctx, &args[0], &args[1]),
+            _ => tools::watchtower(&ctx, breach_check),
+        },
         Command::Import { file, format, vault } => tools::import(&ctx, &file, format, vault),
         Command::Export { file, format, vault, include_trash } => {
             tools::export(&ctx, &file, format, &vault, include_trash)

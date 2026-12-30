@@ -23,6 +23,7 @@ pub mod folder;
 pub mod generator;
 pub mod import;
 pub mod item;
+pub mod merge;
 pub mod passkey;
 pub mod profile;
 mod rng;

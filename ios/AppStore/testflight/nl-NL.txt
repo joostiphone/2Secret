@@ -1,13 +1,14 @@
-2Secret 1.20.3
+2Secret 1.21.0
 
 WAT IS ER NIEUW
-- iPhone: in Instellingen staan de knoppen onder Kluizen nu op meer regels. De laatste, "Kluis van een WebDAV-server toevoegen", viel buiten het scherm.
-- Bijgewerkte bouwstenen.
+- Voeg twee items samen tot één, bijvoorbeeld dezelfde login die twee keer is bewaard of twee keer binnenkwam met een import. Open een item, tik op het menu "..." en kies "Samenvoegen met...", of selecteer twee items in de lijst en tik op "Samenvoegen". Waar de twee verschillen (titel, wachtwoord, een veld), kies je per veld: dit item, het andere, of allebei. Websites, tags, notities, bijlagen en passkeys worden samengevoegd, een wachtwoord dat je niet houdt komt in de wachtwoordgeschiedenis, en het andere item gaat naar de prullenbak.
+- Watchtower: negeer een waarschuwing voor één item, met een reden, bijvoorbeeld een zwak wachtwoord op een router die geen langer wachtwoord aankan. Het telt dan niet meer mee in de score en staat onder "Genegeerde waarschuwingen", waar je het met "Weer tonen" ongedaan maakt. Het synchroniseert met het item, dus het geldt op al je apparaten en voor iedereen met wie je de kluis deelt. Een wachtwoord uit een datalek kun je niet negeren.
 
 TEST ALSJEBLIEFT
-1. Op de iPhone: open Instellingen en kijk of alle drie de knoppen onder Kluizen op het scherm staan en of je erop kunt tikken.
-2. Voeg een bestand toe aan een item (Bewerken, Bijlagen), bewaar het en kijk of het bestand op je andere apparaten verschijnt.
-3. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
-4. Log in met een passkey via automatisch invullen, en vul een wachtwoord in Safari in met Face ID of Touch ID.
+1. Voeg twee items samen: maak twee logins voor dezelfde website met verschillende wachtwoorden, voeg ze samen en kies het andere wachtwoord. Kijk of het samengevoegde item beide websites heeft, of het oude wachtwoord in de wachtwoordgeschiedenis staat en of het andere item in de prullenbak ligt.
+2. Probeer ook samen te voegen door twee items in de lijst te selecteren en op "Samenvoegen" te tikken, en probeer "Liever ... houden".
+3. Open in Watchtower een lijst (bijvoorbeeld Zwakke wachtwoorden), tik op "Negeren" naast een item en geef een reden. Kijk of de score omhooggaat en of de waarschuwing ook op je andere apparaten onder "Genegeerde waarschuwingen" staat. Tik daarna op "Weer tonen".
+4. Wijzig het wachtwoord van een item met een genegeerde waarschuwing: is het nieuwe wachtwoord ook zwak, dan moet de waarschuwing terugkomen.
+5. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
 
 Iets gevonden? Maak een schermafbeelding en deel die als bètafeedback, of stuur feedback vanuit de TestFlight-app.
