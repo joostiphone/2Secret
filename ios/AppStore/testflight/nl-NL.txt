@@ -2,13 +2,12 @@
 
 WAT IS ER NIEUW
 - iPhone: in Instellingen staan de knoppen onder Kluizen nu op meer regels. De laatste, "Kluis van een WebDAV-server toevoegen", viel buiten het scherm.
-- Mac (sinds 1.20.2): je kunt nu bestanden aan een item toevoegen. Tot nu toe was in het venster om bestanden te kiezen elk bestand grijs, zodat je er geen kon kiezen.
+- Bijgewerkte bouwstenen.
 
 TEST ALSJEBLIEFT
 1. Op de iPhone: open Instellingen en kijk of alle drie de knoppen onder Kluizen op het scherm staan en of je erop kunt tikken.
-2. Op de Mac: open een item, kies Bewerken en klik onder Bijlagen op "Bestanden toevoegen". Kies een of meer bestanden van maximaal 5 MB, bewaar het item en kijk of de bestanden op je andere apparaten verschijnen.
-3. Kies op de Mac een bestand groter dan 5 MB: 2Secret hoort te zeggen dat het te groot is en het niet toe te voegen.
-4. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
-5. Log in met een passkey via automatisch invullen, en vul een wachtwoord in Safari in met Face ID of Touch ID.
+2. Voeg een bestand toe aan een item (Bewerken, Bijlagen), bewaar het en kijk of het bestand op je andere apparaten verschijnt.
+3. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
+4. Log in met een passkey via automatisch invullen, en vul een wachtwoord in Safari in met Face ID of Touch ID.
 
 Iets gevonden? Maak een schermafbeelding en deel die als bètafeedback, of stuur feedback vanuit de TestFlight-app.

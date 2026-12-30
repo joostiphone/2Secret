@@ -1,5 +1,4 @@
-Nieuwe licentie, en "Gewijzigd" klopt weer.
+Alle knoppen onder Kluizen passen nu op het scherm.
 
-- 2Secret valt vanaf deze versie onder de Functional Source License (FSL-1.1-ALv2). Het blijft gratis, de broncode blijft openbaar en je mag het overal gebruiken, ook op je werk. Meer daarover op 2secret.app/nl/news.
-- Website-icoontjes ophalen telt niet meer als wijziging: "Gewijzigd" en "Recent gewijzigd" laten zien wanneer je een item zelf hebt aangepast. Items die al een icoontje kregen, houden de tijd van het ophalen tot je ze aanpast.
+- Op een iPhone staan de knoppen onder Kluizen in Instellingen nu op meer regels. De laatste, "Kluis van een WebDAV-server toevoegen", viel buiten het scherm.
 - Bijgewerkte bouwstenen.
