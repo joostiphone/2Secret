@@ -1,12 +1,13 @@
-2Secret 1.20.1
+2Secret 1.20.2
 
 WAT IS ER NIEUW
-- Deze versie repareert de Linux-app (AppImage): die neemt nu alles mee wat hij nodig heeft om zijn venster te tonen, met een bijgewerkte WebKitGTK, en start nu op Debian 13, Ubuntu 24.04, Fedora en Arch Linux.
-- Op iPhone, iPad en Mac verandert er niets: alles is als in 1.20.0.
+- Mac: je kunt nu bestanden aan een item toevoegen. Tot nu toe was in het venster om bestanden te kiezen elk bestand grijs, zodat je er geen kon kiezen.
+- Op iPhone en iPad verandert er niets: alles is als in 1.20.1.
 
 TEST ALSJEBLIEFT
-1. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
-2. Log in met een passkey via automatisch invullen, en vul een wachtwoord in Safari in met Face ID of Touch ID.
-3. Gebruik je 2Secret ook op Linux: download de AppImage van 1.20.1, start hem, ontgrendel je kluis en kijk of de website-icoontjes verschijnen.
+1. Op de Mac: open een item, kies Bewerken en klik onder Bijlagen op "Bestanden toevoegen". Kies een of meer bestanden van maximaal 5 MB, bewaar het item en kijk of de bestanden op je andere apparaten verschijnen.
+2. Kies een bestand groter dan 5 MB: 2Secret hoort te zeggen dat het te groot is en het niet toe te voegen.
+3. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
+4. Log in met een passkey via automatisch invullen, en vul een wachtwoord in Safari in met Face ID of Touch ID.
 
 Iets gevonden? Maak een schermafbeelding en deel die als bètafeedback, of stuur feedback vanuit de TestFlight-app.
