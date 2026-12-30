@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.3
+
+- Settings on a phone: the buttons under Vaults now go on more lines. The
+  third one, *Add a vault from a WebDAV server*, fell off the right edge of
+  the screen on an iPhone and could not be reached.
+
 ## 1.20.2
 
 - macOS: files can now be attached to an item. The file picker greyed out
