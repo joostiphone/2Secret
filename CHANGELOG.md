@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.20.2
+
+- macOS: files can now be attached to an item. The file picker greyed out
+  every file, so no file could be chosen (#25): without an `accept`
+  attribute, Dioxus's file input asked rfd for files with the extension
+  "*", and macOS's open panel matches that against no file. The desktop app
+  now opens the system's file picker itself, without a filter, on macOS,
+  Windows and Linux, and says so when a file is larger than 5 MB instead of
+  reading it. The browser and the phone apps keep their file input.
+
 ## 1.20.1
 
 - Linux AppImage: it now carries the processes WebKitGTK starts for web

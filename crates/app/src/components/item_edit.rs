@@ -241,29 +241,80 @@ pub fn ItemEditor() -> Element {
                                 }
                             }
                         }
-                        input { r#type: "file", multiple: true,
-                            onchange: move |e| {
-                                let files = e.files();
-                                spawn(async move {
-                                    for file in files {
-                                        let name = file.name();
-                                        match file.read_bytes().await {
-                                            Ok(bytes) => {
-                                                let mime = mime_for(&name);
-                                                match Attachment::new(&name, mime, &bytes) {
-                                                    Ok(a) => draft_mut(|d| d.item.attachments.push(a)),
-                                                    Err(err) => toast_err(&err.to_string()),
-                                                }
-                                            }
-                                            Err(err) => toast_err(&err.to_string()),
-                                        }
-                                    }
-                                });
-                            }
-                        }
+                        AttachFiles {}
                         div { class: "small muted", {t("edit.attach_hint")} }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Attach a file to the item being edited.
+fn attach(name: &str, bytes: &[u8]) {
+    match Attachment::new(name, mime_for(name), bytes) {
+        Ok(a) => draft_mut(|d| d.item.attachments.push(a)),
+        Err(err) => toast_err(&err.to_string()),
+    }
+}
+
+/// The desktop app opens the system's file picker itself. Dioxus's file
+/// input without `accept` asks rfd for the extension "*", and macOS's open
+/// panel matches that against no file, so every file was greyed out (issue
+/// #25). Without a filter rfd allows any file, on every desktop.
+#[cfg(feature = "desktop")]
+#[component]
+fn AttachFiles() -> Element {
+    let choose = move |_| {
+        spawn(async move {
+            let Some(files) = rfd::AsyncFileDialog::new().set_title(t("edit.add_files")).pick_files().await else {
+                return;
+            };
+            for file in files {
+                let (path, name) = (file.path(), file.file_name());
+                // Read only what can be attached.
+                let read = std::fs::metadata(path).and_then(|m| {
+                    if m.len() > twosecret_core::item::MAX_ATTACHMENT_BYTES as u64 {
+                        Ok(None)
+                    } else {
+                        std::fs::read(path).map(Some)
+                    }
+                });
+                match read {
+                    Ok(Some(bytes)) => attach(&name, &bytes),
+                    Ok(None) => toast_err(&t("edit.too_large").replace("{name}", &name)),
+                    Err(err) => toast_err(&format!("{name}: {err}")),
+                }
+            }
+        });
+    };
+    rsx! {
+        div {
+            button { class: "btn small", onclick: choose,
+                Icon { name: "paperclip", size: 14 }
+                {t("edit.add_files")}
+            }
+        }
+    }
+}
+
+/// The browser and phones use the web view's file input.
+#[cfg(not(feature = "desktop"))]
+#[component]
+fn AttachFiles() -> Element {
+    rsx! {
+        input { r#type: "file", multiple: true,
+            onchange: move |e| {
+                let files = e.files();
+                spawn(async move {
+                    for file in files {
+                        let name = file.name();
+                        match file.read_bytes().await {
+                            Ok(bytes) => attach(&name, &bytes),
+                            Err(err) => toast_err(&err.to_string()),
+                        }
+                    }
+                });
             }
         }
     }

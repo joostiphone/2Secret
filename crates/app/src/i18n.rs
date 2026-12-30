@@ -367,6 +367,8 @@ static TABLE: &[Entry] = &[
     ("edit.tags_hint", "Comma separated, e.g. work, finance", "Gescheiden door komma's, bijv. werk, financiën"),
     ("edit.totp_hint", "otpauth://… or setup key", "otpauth://… of instelsleutel"),
     ("edit.attach_hint", "Files up to 5 MB are encrypted and stored with the item.", "Bestanden tot 5 MB worden versleuteld en bij het item opgeslagen."),
+    ("edit.add_files", "Add files", "Bestanden toevoegen"),
+    ("edit.too_large", "{name} is larger than 5 MB.", "{name} is groter dan 5 MB."),
     ("edit.err_title", "Give the item a title.", "Geef het item een titel."),
     ("edit.generate_ssh_rsa", "Generate RSA key (4096 bits)", "RSA-sleutel genereren (4096 bits)"),
     ("edit.generate_ssh_ed25519", "Ed25519 key", "Ed25519-sleutel"),

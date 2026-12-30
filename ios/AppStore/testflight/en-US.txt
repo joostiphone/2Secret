@@ -1,12 +1,13 @@
-2Secret 1.20.1
+2Secret 1.20.2
 
 WHAT'S NEW
-- This version fixes the Linux app (AppImage): it now brings everything it needs to show its window, with an up-to-date WebKitGTK, and now starts on Debian 13, Ubuntu 24.04, Fedora and Arch Linux.
-- On iPhone, iPad and Mac nothing changes: everything is as in 1.20.0.
+- Mac: you can now attach files to an item. Until now the file picker greyed out every file, so no file could be chosen.
+- On iPhone and iPad nothing changes: everything is as in 1.20.1.
 
 PLEASE TEST
-1. Syncing with your other devices: add or change an item on one device and check it shows on the other.
-2. Sign in with a passkey through AutoFill, and AutoFill a password in Safari with Face ID or Touch ID.
-3. If you also use 2Secret on Linux: download the AppImage of 1.20.1, start it, unlock your vault and check that website icons show.
+1. On the Mac: open an item, choose Edit, and click "Add files" under Attachments. Choose one or more files of up to 5 MB, save the item, and check that the files show on your other devices.
+2. Choose a file larger than 5 MB: 2Secret should say it is too large and not attach it.
+3. Syncing with your other devices: add or change an item on one device and check it shows on the other.
+4. Sign in with a passkey through AutoFill, and AutoFill a password in Safari with Face ID or Touch ID.
 
 Found something? Take a screenshot and share it as beta feedback, or send feedback from the TestFlight app.
