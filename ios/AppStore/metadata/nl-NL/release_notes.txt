@@ -1,4 +1,4 @@
-Alle knoppen onder Kluizen passen nu op het scherm.
+Items samenvoegen, en een Watchtower-waarschuwing negeren waar je niets aan kunt doen.
 
-- Op een iPhone staan de knoppen onder Kluizen in Instellingen nu op meer regels. De laatste, "Kluis van een WebDAV-server toevoegen", viel buiten het scherm.
-- Bijgewerkte bouwstenen.
+- Voeg twee items samen tot één, bijvoorbeeld dezelfde login die twee keer is bewaard. Waar ze verschillen, kies je per veld wat je houdt; verder gaat er niets verloren, en het andere item gaat naar de prullenbak.
+- Watchtower: negeer een waarschuwing voor één item, met een reden, zoals een zwak wachtwoord op een apparaat dat geen langer wachtwoord aankan. Het synchroniseert met het item en komt terug als het wachtwoord verandert. Een wachtwoord uit een datalek kun je niet negeren.

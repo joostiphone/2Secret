@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.21.0
 
 - Watchtower: a warning can be ignored for one item, with a reason, for
   example a weak password on a router that takes no longer one (#27). The
