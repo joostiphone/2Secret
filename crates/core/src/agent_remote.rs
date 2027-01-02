@@ -36,10 +36,12 @@
 //!    reply key from the request, which only the agent and whoever opened
 //!    the request know, so the server cannot forge an answer either.
 //! 6. **HTTP signature** ([`HttpSignature`]): the server lets an agent post
-//!    and fetch only with a signed header (Ed25519 only) over the method, the
-//!    path, the body and a fresh time and nonce. It is for the server's
-//!    routing and limits; the security of the content rests on the envelopes
-//!    and the two signatures inside a request.
+//!    and fetch only with signed headers over the method, the path, the body
+//!    and a fresh time and nonce: Ed25519 in [`HTTP_HEADER`], ML-DSA-65 in
+//!    [`HTTP_HEADER_MLDSA`]. The server checks the second one with the
+//!    ML-DSA-65 key the owner's app gave it. The headers are for the
+//!    server's routing and limits; the security of the content rests on the
+//!    envelopes and the two signatures inside a request.
 //!
 //! The server sees agent ids, public keys, sizes and times. Never a method,
 //! an item, a field or a value.
@@ -73,6 +75,9 @@ pub const HTTP_SKEW_SECONDS: i64 = 5 * 60;
 pub const MAX_WAIT_SECONDS: u32 = 25;
 /// The header that carries an agent's [`HttpSignature`].
 pub const HTTP_HEADER: &str = "x-2secret-agent";
+/// The header with the ML-DSA-65 signature of the same call (from 1.22; a
+/// server from before ignores it).
+pub const HTTP_HEADER_MLDSA: &str = "x-2secret-agent-mldsa";
 /// Largest sealed request or answer the server relays.
 pub const MAX_ENVELOPE_BYTES: usize = 256 * 1024;
 /// An ML-DSA-65 public key (FIPS 204).
@@ -950,7 +955,13 @@ pub struct HttpSignature {
     pub nonce: String,
     /// Ed25519 over [`http_message`], base64url.
     pub signature: String,
+    /// ML-DSA-65 over the same bytes, base64url ([`HTTP_HEADER_MLDSA`]);
+    /// `None` from an agent before 1.22.
+    pub signature_mldsa: Option<String>,
 }
+
+/// An ML-DSA-65 signature in base64url without padding.
+const ML_DSA_SIGNATURE_B64URL_LEN: usize = ML_DSA_SIGNATURE_LEN.div_ceil(3) * 4;
 
 /// What the header signs: the method, the path (with query), a hash of the
 /// body, the time and the nonce.
@@ -967,13 +978,40 @@ impl HttpSignature {
     /// Sign a call made now.
     pub fn sign(keys: &RemoteKeys, method: &str, path: &str, body: &[u8], ts: i64) -> Self {
         let nonce = b64url(&random_bytes::<16>());
-        let signature = keys.sign(&http_message(method, path, body, ts, &nonce));
-        Self { agent_id: keys.agent_id(), ts, nonce, signature: b64url(&signature.to_bytes()) }
+        let message = http_message(method, path, body, ts, &nonce);
+        Self {
+            agent_id: keys.agent_id(),
+            ts,
+            nonce,
+            signature: b64url(&keys.sign(&message).to_bytes()),
+            signature_mldsa: Some(b64url(&keys.sign_ml_dsa(&message).encode())),
+        }
     }
 
-    /// The header value.
+    /// The value of [`HTTP_HEADER`].
     pub fn header(&self) -> String {
         format!("{}.{}.{}.{}", self.agent_id, self.ts, self.nonce, self.signature)
+    }
+
+    /// The value of [`HTTP_HEADER_MLDSA`].
+    pub fn ml_dsa_header(&self) -> Option<&str> {
+        self.signature_mldsa.as_deref()
+    }
+
+    /// Add the value of [`HTTP_HEADER_MLDSA`], if the call carried one; the
+    /// shape only, not the signature.
+    pub fn with_ml_dsa(mut self, header: Option<&str>) -> Result<Self> {
+        self.signature_mldsa = match header.map(str::trim) {
+            None => None,
+            Some(value)
+                if value.len() == ML_DSA_SIGNATURE_B64URL_LEN
+                    && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
+            {
+                Some(value.to_string())
+            }
+            Some(_) => return Err(invalid("malformed ML-DSA agent signature")),
+        };
+        Ok(self)
     }
 
     /// Parse a header value; the shape only, not the signature.
@@ -991,7 +1029,13 @@ impl HttpSignature {
         if agent_id.len() != 19 || !ok(nonce, 22) || !ok(signature, 86) {
             return Err(invalid("malformed agent signature"));
         }
-        Ok(Self { agent_id: agent_id.to_string(), ts, nonce: nonce.to_string(), signature: signature.to_string() })
+        Ok(Self {
+            agent_id: agent_id.to_string(),
+            ts,
+            nonce: nonce.to_string(),
+            signature: signature.to_string(),
+            signature_mldsa: None,
+        })
     }
 
     /// Check the signature with the agent's Ed25519 key (base64) and that
@@ -1013,6 +1057,22 @@ impl HttpSignature {
             unb64url(&self.signature)?.try_into().map_err(|_| invalid("the signature has the wrong length"))?;
         key.verify_strict(&http_message(method, path, body, self.ts, &self.nonce), &Signature::from_bytes(&signature))
             .map_err(|_| Error::PermissionDenied("the signature does not match the agent key".into()))
+    }
+
+    /// Check the ML-DSA-65 signature ([`HTTP_HEADER_MLDSA`]) with the
+    /// agent's ML-DSA-65 key, over the same bytes. Call it next to
+    /// [`HttpSignature::verify`], which checks the agent id and the time.
+    pub fn verify_ml_dsa(&self, ml_dsa: &MlDsaPublicKey, method: &str, path: &str, body: &[u8]) -> Result<()> {
+        let signature = self
+            .signature_mldsa
+            .as_deref()
+            .ok_or_else(|| Error::PermissionDenied("the call carries no ML-DSA-65 signature".into()))?;
+        let signature = unb64url(signature)?;
+        if ml_dsa.verify(&http_message(method, path, body, self.ts, &self.nonce), &signature) {
+            Ok(())
+        } else {
+            Err(Error::PermissionDenied("the ML-DSA-65 signature does not match the agent key".into()))
+        }
     }
 }
 
@@ -1435,8 +1495,27 @@ mod tests {
         let body = br#"{"id":"x"}"#;
         let sig = HttpSignature::sign(&agent, "post", "/api/v1/agent/requests", body, now);
         let header = sig.header();
-        let parsed = HttpSignature::parse(&header).unwrap();
+        let parsed = HttpSignature::parse(&header).unwrap().with_ml_dsa(sig.ml_dsa_header()).unwrap();
         assert_eq!(parsed, sig);
+        assert_eq!(sig.ml_dsa_header().unwrap().len(), 4412, "3309 bytes in base64url");
+        let ml_dsa = agent.ml_dsa_public();
+        parsed.verify_ml_dsa(&ml_dsa, "POST", "/api/v1/agent/requests", body).unwrap();
+        assert!(parsed.verify_ml_dsa(&ml_dsa, "POST", "/api/v1/agent/requests", b"{}").is_err());
+        assert!(parsed.verify_ml_dsa(&ml_dsa, "GET", "/api/v1/agent/requests", body).is_err());
+        assert!(parsed
+            .verify_ml_dsa(&RemoteKeys::generate().ml_dsa_public(), "POST", "/api/v1/agent/requests", body)
+            .is_err());
+        // Another call's ML-DSA signature (another nonce) does not fit.
+        let other_call = HttpSignature::sign(&agent, "post", "/api/v1/agent/requests", body, now);
+        let mixed = parsed.clone().with_ml_dsa(other_call.ml_dsa_header()).unwrap();
+        assert!(mixed.verify_ml_dsa(&ml_dsa, "POST", "/api/v1/agent/requests", body).is_err());
+        let without = HttpSignature::parse(&header).unwrap();
+        assert_eq!(without.signature_mldsa, None, "an agent before 1.22");
+        assert!(without.verify_ml_dsa(&ml_dsa, "POST", "/api/v1/agent/requests", body).is_err());
+        let pq = sig.ml_dsa_header().unwrap();
+        for bad in ["", "abc", &pq[1..], &format!("{pq}A"), &pq.replacen('A', "+", 1)] {
+            assert!(HttpSignature::parse(&header).unwrap().with_ml_dsa(Some(bad)).is_err(), "{bad}");
+        }
         parsed.verify(&public.ed25519, "POST", "/api/v1/agent/requests", body, now + 10).unwrap();
         // Another method, path, body, time, or key.
         assert!(parsed.verify(&public.ed25519, "GET", "/api/v1/agent/requests", body, now).is_err());

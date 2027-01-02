@@ -427,9 +427,17 @@ impl Client {
         self.json(Method::GET, "/agents", None::<&()>).await
     }
 
-    /// Confirm a pending agent with its encrypted record.
-    pub async fn confirm_agent(&self, agent_id: &str, record: EncString) -> Result<()> {
-        self.empty(Method::PUT, &format!("/agents/{agent_id}"), Some(&ConfirmAgentRequest { record })).await
+    /// Confirm a pending agent with its encrypted record, and give the
+    /// server its ML-DSA-65 key (base64) to check its calls with.
+    pub async fn confirm_agent(&self, agent_id: &str, record: EncString, ml_dsa: Option<String>) -> Result<()> {
+        self.empty(Method::PUT, &format!("/agents/{agent_id}"), Some(&ConfirmAgentRequest { record, ml_dsa })).await
+    }
+
+    /// Give the server the ML-DSA-65 key (base64) of an agent confirmed
+    /// before 1.22, from its record. A server from before answers 404.
+    pub async fn set_agent_ml_dsa(&self, agent_id: &str, ml_dsa: &str) -> Result<()> {
+        let req = AgentMlDsaRequest { ml_dsa: ml_dsa.to_string() };
+        self.empty(Method::PUT, &format!("/agents/{agent_id}/ml-dsa"), Some(&req)).await
     }
 
     pub async fn revoke_agent(&self, agent_id: &str) -> Result<()> {
@@ -516,6 +524,9 @@ impl AgentClient {
             .http
             .request(method, format!("{}{full_path}", self.base))
             .header(twosecret_core::agent_remote::HTTP_HEADER, sig.header());
+        if let Some(ml_dsa) = sig.ml_dsa_header() {
+            req = req.header(twosecret_core::agent_remote::HTTP_HEADER_MLDSA, ml_dsa);
+        }
         if !body.is_empty() {
             req = req.header(reqwest::header::CONTENT_TYPE, "application/json").body(body);
         }

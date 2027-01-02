@@ -21,13 +21,13 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use tokio::sync::broadcast;
 use twosecret_core::agent_remote::{
-    pairing_token_hash, valid_request_id, valid_token, MAX_ENVELOPE_BYTES, MAX_WAIT_SECONDS, PAIRING_SECONDS,
-    REQUEST_SECONDS,
+    pairing_token_hash, valid_request_id, valid_token, MlDsaPublicKey, MAX_ENVELOPE_BYTES, MAX_WAIT_SECONDS,
+    PAIRING_SECONDS, REQUEST_SECONDS,
 };
 use twosecret_core::api::{
-    AgentAnswerRequest, AgentDto, AgentRequestDto, AgentRequestState, AgentRequestStatus, ConfirmAgentRequest,
-    CreatePairingRequest, CreatePairingResponse, PairAgentRequest, PairAgentResponse, PairingInfo, PairingInfoRequest,
-    PostAgentRequest, PostAgentRequestResponse,
+    AgentAnswerRequest, AgentDto, AgentMlDsaRequest, AgentRequestDto, AgentRequestState, AgentRequestStatus,
+    ConfirmAgentRequest, CreatePairingRequest, CreatePairingResponse, PairAgentRequest, PairAgentResponse, PairingInfo,
+    PairingInfoRequest, PostAgentRequest, PostAgentRequestResponse,
 };
 use twosecret_core::crypto::{EncString, EncryptedKeyset, HybridSealedBox};
 use twosecret_core::util::now;
@@ -67,6 +67,7 @@ pub fn api() -> Router<AppState> {
         .route("/agents/requests/{id}/answer", post(answer_request))
         .route("/agents/requests/{id}/deny", post(deny_request))
         .route("/agents/{id}", put(confirm_agent).delete(revoke_agent))
+        .route("/agents/{id}/ml-dsa", put(set_agent_ml_dsa))
         // POST keeps the one-time code out of URLs (and proxy logs); GET is
         // for agents before 1.15.
         .route("/agent/pairing", post(pairing_info_post).layer(agent_body()))
@@ -166,7 +167,7 @@ async fn create_pairing(
 
 fn agent_dtos(conn: &Connection, account_id: &str, at: i64) -> rusqlite::Result<Vec<AgentDto>> {
     let mut stmt = conn.prepare(
-        "SELECT id, x25519, ml_kem, ed25519, token_hash, proof, record, created_at, expires_at, last_seen_at
+        "SELECT id, x25519, ml_kem, ed25519, token_hash, proof, record, created_at, expires_at, last_seen_at, ml_dsa
          FROM agents WHERE account_id = ?1 AND revoked_at = 0 AND (record IS NOT NULL OR expires_at > ?2)
          ORDER BY created_at",
     )?;
@@ -187,6 +188,7 @@ fn agent_dtos(conn: &Connection, account_id: &str, at: i64) -> rusqlite::Result<
             created_at: r.get(7)?,
             expires_at: if pending { Some(r.get(8)?) } else { None },
             last_seen_at: r.get(9)?,
+            ml_dsa: r.get(10)?,
         })
     })?;
     rows.collect()
@@ -207,6 +209,7 @@ async fn confirm_agent(
     if req.record.len() > MAX_RECORD {
         return Err(ApiError::bad_request("the agent record is too large"));
     }
+    let ml_dsa = req.ml_dsa.as_deref().map(ml_dsa_key).transpose()?;
     let at = now();
     let max_agents = state.config.max_agents_per_account as i64;
     let quota = state.config.account_quota_bytes;
@@ -224,15 +227,59 @@ async fn confirm_agent(
                 return Err(ApiError::forbidden(format!("you can have {max_agents} agents elsewhere")));
             }
             let updated = tx.execute(
-                "UPDATE agents SET record = ?1, proof = NULL, token_hash = NULL
+                "UPDATE agents SET record = ?1, proof = NULL, token_hash = NULL, ml_dsa = ?5
                  WHERE id = ?2 AND account_id = ?3 AND record IS NULL AND revoked_at = 0 AND expires_at > ?4",
-                params![req.record.as_str(), id, auth.account_id, at],
+                params![req.record.as_str(), id, auth.account_id, at, ml_dsa],
             )?;
             if updated == 0 {
                 return Err(ApiError::not_found("no agent is waiting for confirmation under this id"));
             }
             tx.commit()?;
             Ok(())
+        })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// An ML-DSA-65 public key (base64) from the owner's app, checked for its shape.
+fn ml_dsa_key(key: &str) -> ApiResult<String> {
+    MlDsaPublicKey::from_b64(key)
+        .map(|k| k.to_b64())
+        .map_err(|_| ApiError::bad_request("the ML-DSA key is not an ML-DSA-65 public key"))
+}
+
+/// The owner's app gives the ML-DSA-65 key of an agent confirmed before
+/// 1.22, from the agent's encrypted record. It is set once: the same key
+/// again is fine, another one is refused.
+async fn set_agent_ml_dsa(
+    State(state): State<AppState>,
+    auth: Auth,
+    Path(id): Path<String>,
+    Json(req): Json<AgentMlDsaRequest>,
+) -> ApiResult<StatusCode> {
+    let key = ml_dsa_key(&req.ml_dsa)?;
+    state
+        .db
+        .run(move |c| {
+            let current: Option<Option<String>> = c
+                .query_row(
+                    "SELECT ml_dsa FROM agents WHERE id = ?1 AND account_id = ?2 AND record IS NOT NULL AND revoked_at = 0",
+                    params![id, auth.account_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match current {
+                None => Err(ApiError::not_found("no confirmed agent under this id")),
+                Some(Some(known)) if known == key => Ok(()),
+                Some(Some(_)) => Err(ApiError::conflict("the server already has another ML-DSA key for this agent")),
+                Some(None) => {
+                    c.execute(
+                        "UPDATE agents SET ml_dsa = ?1 WHERE id = ?2 AND account_id = ?3 AND ml_dsa IS NULL",
+                        params![key, id, auth.account_id],
+                    )?;
+                    Ok(())
+                }
+            }
         })
         .await?;
     Ok(StatusCode::NO_CONTENT)

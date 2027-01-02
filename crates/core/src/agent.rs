@@ -7,9 +7,10 @@
 //! - the wire protocol between an agent and the app (JSON-RPC 2.0, one
 //!   object per line): [`Request`], the parameter and result types, and
 //!   [`AgentError`];
-//! - the agent's identity: an Ed25519 key it proves with a signature over a
-//!   nonce ([`hello_challenge`], [`verify_hello`]); its id is the key's
-//!   fingerprint;
+//! - the agent's identity: an Ed25519 key and an ML-DSA-65 key (both from
+//!   one seed, [`AgentSigner`]) it proves with two signatures over a nonce
+//!   ([`hello_challenge_v2`], [`verify_auth`]); its id is the fingerprint of
+//!   the Ed25519 key;
 //! - what the app shows the user and remembers: [`Ask`], [`Decision`],
 //!   the encrypted [`AgentStore`] with paired agents, grants and the log;
 //! - [`execute`]: the requests run against the unlocked [`Session`].
@@ -35,7 +36,15 @@ use crate::util::{b64, fill_rules, now, unb64, url_host, url_matches, FillRule};
 use crate::{Error, Result};
 
 /// Version of the socket protocol.
-pub const PROTOCOL: u32 = 1;
+///
+/// - 1: `auth` carries one Ed25519 signature.
+/// - 2: `hello` also carries an ML-DSA-65 key and `auth` also an ML-DSA-65
+///   signature; the app checks both.
+pub const PROTOCOL: u32 = 2;
+/// The oldest protocol the app still accepts. Protocol 1 (Ed25519 alone) is
+/// accepted for one more version, and only from an agent for which no
+/// ML-DSA-65 key is remembered yet ([`Pairing::PqKeyMismatch`]).
+pub const MIN_PROTOCOL: u32 = 1;
 /// Longest line (one JSON-RPC message) the app reads.
 pub const MAX_LINE: usize = 1024 * 1024;
 /// Longest agent name shown to the user.
@@ -50,6 +59,10 @@ pub const SEARCH_LIMIT: usize = 100;
 pub const MAX_LOG: usize = 1000;
 
 const HELLO_CONTEXT: &[u8] = b"2secret/agent/v1/hello";
+const HELLO_CONTEXT_V2: &[u8] = b"2secret/agent/v2/hello";
+/// HKDF-SHA256 `info` of an agent's ML-DSA-65 seed (FIPS 204 ξ), derived
+/// from the 32-byte Ed25519 seed in its key file.
+const INFO_ML_DSA: &[u8] = b"2secret/agent/v2/ml-dsa-65";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -119,6 +132,21 @@ impl AgentError {
             "2Secret refuses this agent: it was paired before 2Secret required a post-quantum (ML-DSA-65) signature \
              on every request of an agent elsewhere. Update 2Secret on this computer and pair again \
              (2secret agent pair); the owner revokes the old pairing under Settings → Agents elsewhere.",
+        )
+    }
+    /// A local agent whose ML-DSA-65 key is remembered connects without it
+    /// (an older `2secret`, protocol 1) or with another one.
+    pub fn pq_key_mismatch(downgrade: bool) -> Self {
+        Self::new(
+            Self::DENIED,
+            if downgrade {
+                "2Secret refuses this connection: this agent proved a post-quantum (ML-DSA-65) key before and now \
+                 connects without one. Update the program that connects (2secret) to the version of the app."
+            } else {
+                "2Secret refuses this connection: this agent connects with another post-quantum (ML-DSA-65) key than \
+                 before. If that is expected, remove the agent in 2Secret under Settings → Desktop app → AI agents \
+                 and connect it again."
+            },
         )
     }
     /// An agent elsewhere the owner revoked; it has to pair again.
@@ -193,26 +221,144 @@ pub fn agent_id(public_key: &[u8]) -> String {
     fingerprint_of(&sha256(public_key))
 }
 
-/// What an agent signs to prove it holds the key it announced in `hello`.
+/// What an agent signed in protocol 1 to prove it holds the key it
+/// announced in `hello`.
 pub fn hello_challenge(nonce: &[u8]) -> Vec<u8> {
     let mut out = HELLO_CONTEXT.to_vec();
     out.extend_from_slice(nonce);
     out
 }
 
-/// Check the signature from `auth` against the key from `hello`; returns
-/// the agent id.
-pub fn verify_hello(public_key_b64: &str, nonce: &[u8], signature_b64: &str) -> Result<String> {
-    use ed25519_dalek::{Signature, VerifyingKey};
+/// What an agent signs from protocol 2, with both keys:
+/// `"2secret/agent/v2/hello" ‖ SHA-256(Ed25519 key ‖ ML-DSA-65 key) ‖ nonce`.
+/// Each signature covers both keys, so neither can be swapped on its own.
+pub fn hello_challenge_v2(ed25519: &[u8], ml_dsa: &[u8], nonce: &[u8]) -> Vec<u8> {
+    let mut keys = ed25519.to_vec();
+    keys.extend_from_slice(ml_dsa);
+    let mut out = HELLO_CONTEXT_V2.to_vec();
+    out.extend_from_slice(&sha256(&keys));
+    out.extend_from_slice(nonce);
+    out
+}
+
+/// The Ed25519 key from `hello`, checked.
+fn ed25519_key(public_key_b64: &str) -> Result<ed25519_dalek::VerifyingKey> {
     let key: [u8; 32] =
         unb64(public_key_b64)?.try_into().map_err(|_| Error::invalid("the agent key is not an Ed25519 public key"))?;
+    ed25519_dalek::VerifyingKey::from_bytes(&key)
+        .map_err(|_| Error::invalid("the agent key is not an Ed25519 public key"))
+}
+
+fn verify_ed25519(key: &ed25519_dalek::VerifyingKey, message: &[u8], signature_b64: &str) -> Result<()> {
     let sig: [u8; 64] =
         unb64(signature_b64)?.try_into().map_err(|_| Error::invalid("the signature has the wrong length"))?;
-    let key =
-        VerifyingKey::from_bytes(&key).map_err(|_| Error::invalid("the agent key is not an Ed25519 public key"))?;
-    key.verify_strict(&hello_challenge(nonce), &Signature::from_bytes(&sig))
-        .map_err(|_| Error::PermissionDenied("the signature does not match the agent key".into()))?;
+    key.verify_strict(message, &ed25519_dalek::Signature::from_bytes(&sig))
+        .map_err(|_| Error::PermissionDenied("the signature does not match the agent key".into()))
+}
+
+/// Protocol 1: check the one Ed25519 signature from `auth` against the key
+/// from `hello`; returns the agent id.
+pub fn verify_hello(public_key_b64: &str, nonce: &[u8], signature_b64: &str) -> Result<String> {
+    let key = ed25519_key(public_key_b64)?;
+    verify_ed25519(&key, &hello_challenge(nonce), signature_b64)?;
     Ok(agent_id(&key.to_bytes()))
+}
+
+/// Check `auth` against `hello` and the nonce the app sent. From protocol 2
+/// both signatures have to match ([`hello_challenge_v2`]); protocol 1 has
+/// the Ed25519 one only, and its ML-DSA fields are ignored. Returns the
+/// agent id and, from protocol 2, the ML-DSA-65 key (base64) it proved.
+pub fn verify_auth(hello: &HelloParams, nonce: &[u8], auth: &AuthParams) -> Result<(String, Option<String>)> {
+    if hello.protocol < 2 {
+        return Ok((verify_hello(&hello.agent_key, nonce, &auth.signature)?, None));
+    }
+    let key = ed25519_key(&hello.agent_key)?;
+    let ml_dsa = hello
+        .agent_key_mldsa
+        .as_deref()
+        .ok_or_else(|| Error::invalid("protocol 2 needs the agent's ML-DSA-65 key (agent_key_mldsa)"))?;
+    let ml_dsa = crate::agent_remote::MlDsaPublicKey::from_b64(ml_dsa)
+        .map_err(|_| Error::invalid("the agent's ML-DSA key is not an ML-DSA-65 public key"))?;
+    let challenge = hello_challenge_v2(key.as_bytes(), ml_dsa.as_bytes(), nonce);
+    verify_ed25519(&key, &challenge, &auth.signature)?;
+    let signature = auth
+        .signature_mldsa
+        .as_deref()
+        .ok_or_else(|| Error::invalid("protocol 2 needs an ML-DSA-65 signature (signature_mldsa)"))?;
+    let signature = unb64(signature).map_err(|_| Error::invalid("the ML-DSA-65 signature is not base64"))?;
+    if !ml_dsa.verify(&challenge, &signature) {
+        return Err(Error::PermissionDenied("the ML-DSA-65 signature does not match the agent key".into()));
+    }
+    Ok((agent_id(key.as_bytes()), Some(ml_dsa.to_b64())))
+}
+
+/// A local agent's keys, from the 32-byte seed in its key file: the seed is
+/// its Ed25519 key (as before protocol 2, so its id stays the same), and the
+/// seed of its ML-DSA-65 key is HKDF-SHA256 of it. Nothing new is stored.
+pub struct AgentSigner {
+    ed25519: ed25519_dalek::SigningKey,
+    ml_dsa: ml_dsa::SigningKey<ml_dsa::MlDsa65>,
+}
+
+impl fmt::Debug for AgentSigner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "AgentSigner({})", self.id())
+    }
+}
+
+impl AgentSigner {
+    pub fn from_seed(seed: &[u8; 32]) -> Self {
+        let ed25519 = ed25519_dalek::SigningKey::from_bytes(seed);
+        let mut xi = ml_dsa::Seed::from(*crate::crypto::hkdf32(seed, None, INFO_ML_DSA).as_bytes());
+        let ml_dsa = ml_dsa::SigningKey::from_seed(&xi);
+        xi.zeroize();
+        Self { ed25519, ml_dsa }
+    }
+
+    /// The Ed25519 public key (base64), `agent_key` in `hello`.
+    pub fn public_key_b64(&self) -> String {
+        b64(self.ed25519.verifying_key().as_bytes())
+    }
+
+    fn ml_dsa_public(&self) -> Vec<u8> {
+        use ml_dsa::Keypair as _;
+        self.ml_dsa.verifying_key().encode().to_vec()
+    }
+
+    /// The ML-DSA-65 public key (base64), `agent_key_mldsa` in `hello`.
+    pub fn ml_dsa_public_b64(&self) -> String {
+        b64(&self.ml_dsa_public())
+    }
+
+    /// The agent id: the fingerprint of the Ed25519 key.
+    pub fn id(&self) -> String {
+        agent_id(self.ed25519.verifying_key().as_bytes())
+    }
+
+    /// The two signatures (base64) for `auth`, Ed25519 and ML-DSA-65 (pure,
+    /// empty context, deterministic), over [`hello_challenge_v2`] of the
+    /// nonce (base64) from `hello`.
+    pub fn sign_hello(&self, nonce_b64: &str) -> Result<AuthParams> {
+        use ed25519_dalek::Signer as _;
+        let nonce = unb64(nonce_b64)?;
+        let challenge = hello_challenge_v2(self.ed25519.verifying_key().as_bytes(), &self.ml_dsa_public(), &nonce);
+        let ml_dsa: ml_dsa::Signature<ml_dsa::MlDsa65> = ml_dsa::Signer::sign(&self.ml_dsa, &challenge);
+        Ok(AuthParams {
+            signature: b64(&self.ed25519.sign(&challenge).to_bytes()),
+            signature_mldsa: Some(b64(&ml_dsa.encode())),
+        })
+    }
+
+    /// Protocol 1: one Ed25519 signature over [`hello_challenge`] (for
+    /// tests of the transition).
+    pub fn sign_hello_v1(&self, nonce_b64: &str) -> Result<AuthParams> {
+        use ed25519_dalek::Signer as _;
+        let nonce = unb64(nonce_b64)?;
+        Ok(AuthParams {
+            signature: b64(&self.ed25519.sign(&hello_challenge(&nonce)).to_bytes()),
+            signature_mldsa: None,
+        })
+    }
 }
 
 /// A string as the user sees it: no control, direction or zero-width
@@ -250,6 +396,11 @@ pub struct AgentIdentity {
     pub version: String,
     /// Ed25519 public key (base64).
     pub public_key: String,
+    /// The ML-DSA-65 public key (base64) the agent proved in `auth`; `None`
+    /// for protocol 1 and for an agent elsewhere (whose requests the app
+    /// checks against the keys of its record, `crate::agent_remote`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_dsa: Option<String>,
     #[serde(default)]
     pub role: Role,
     /// For a browser connection: `chrome`, `firefox`, ... (cleaned).
@@ -280,6 +431,7 @@ impl AgentIdentity {
             name: if name.is_empty() { "An AI agent".to_string() } else { name },
             version: clean_label(version, 40),
             public_key: ed25519.to_string(),
+            ml_dsa: None,
             role: Role::Agent,
             browser: None,
             exe: None,
@@ -289,8 +441,15 @@ impl AgentIdentity {
         }
     }
 
-    /// Builds the identity from a verified `hello`; cleans what the agent said.
-    pub fn new(id: &str, hello: &HelloParams, exe: Option<String>, parent: Option<String>) -> Self {
+    /// Builds the identity from a verified `hello`; cleans what the agent
+    /// said. `ml_dsa` is the key [`verify_auth`] returned, if any.
+    pub fn new(
+        id: &str,
+        ml_dsa: Option<String>,
+        hello: &HelloParams,
+        exe: Option<String>,
+        parent: Option<String>,
+    ) -> Self {
         let name = clean_label(&hello.name, NAME_MAX);
         let browser = hello.browser.as_deref().map(browser_name).filter(|b| !b.is_empty());
         let fallback = match (hello.role, &browser) {
@@ -303,6 +462,7 @@ impl AgentIdentity {
             name: if name.is_empty() { fallback } else { name },
             version: clean_label(&hello.version, 40),
             public_key: hello.agent_key.clone(),
+            ml_dsa,
             role: hello.role,
             browser,
             exe,
@@ -389,6 +549,9 @@ pub struct HelloParams {
     pub version: String,
     /// Ed25519 public key (base64).
     pub agent_key: String,
+    /// From protocol 2: the ML-DSA-65 public key (base64, 1952 bytes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_key_mldsa: Option<String>,
     /// The AI client the agent serves, as it sees it.
     #[serde(default)]
     pub parent: Option<String>,
@@ -413,8 +576,12 @@ pub struct HelloResult {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthParams {
-    /// Ed25519 signature (base64) over [`hello_challenge`] of the nonce.
+    /// Ed25519 signature (base64) over [`hello_challenge_v2`] of the nonce
+    /// ([`hello_challenge`] in protocol 1).
     pub signature: String,
+    /// From protocol 2: ML-DSA-65 signature (base64) over the same bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature_mldsa: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1171,6 +1338,10 @@ pub struct AgentRecord {
     pub name: String,
     /// Ed25519 public key (base64).
     pub public_key: String,
+    /// The ML-DSA-65 public key (base64), remembered the first time the
+    /// agent connected with protocol 2; from then on it has to prove it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_dsa: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exe: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1230,6 +1401,24 @@ pub struct LogEntry {
     pub outcome: Outcome,
 }
 
+/// How a connecting agent stands with what the app remembers
+/// ([`AgentStore::pairing`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pairing {
+    /// Not allowed before (or forgotten): ask.
+    New,
+    /// Allowed before, with the same keys.
+    Known,
+    /// Allowed before with its Ed25519 key alone; now it also proves an
+    /// ML-DSA-65 key. Ask once before remembering it: whoever could forge an
+    /// Ed25519 signature must not be able to slip in a key of their own.
+    AddsPqKey,
+    /// An ML-DSA-65 key is remembered for this agent, and it proves another
+    /// one or none (protocol 1): refused, so a connection cannot fall back
+    /// to one signature.
+    PqKeyMismatch,
+}
+
 /// Everything the app remembers about agents, encrypted with the account
 /// key (associated data [`AgentStore::aad`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1269,15 +1458,33 @@ impl AgentStore {
         self.agents.iter().find(|a| a.id == agent_id)
     }
 
-    /// The agent connected before and was allowed to, with the same key.
+    /// How a connecting agent stands with the keys remembered for it.
+    pub fn pairing(&self, identity: &AgentIdentity) -> Pairing {
+        let Some(known) = self.agent(&identity.id).filter(|a| a.public_key == identity.public_key) else {
+            return Pairing::New;
+        };
+        match (&known.ml_dsa, &identity.ml_dsa) {
+            (None, None) => Pairing::Known,
+            (Some(pinned), Some(proved)) if pinned == proved => Pairing::Known,
+            (None, Some(_)) => Pairing::AddsPqKey,
+            (Some(_), _) => Pairing::PqKeyMismatch,
+        }
+    }
+
+    /// The agent connected before and was allowed to, with the same keys.
     pub fn is_paired(&self, identity: &AgentIdentity) -> bool {
-        self.agent(&identity.id).is_some_and(|a| a.public_key == identity.public_key)
+        self.pairing(identity) == Pairing::Known
     }
 
     /// Remember a newly allowed agent, or refresh what is known about one.
     pub fn pair(&mut self, identity: &AgentIdentity, now: i64) {
         match self.agents.iter_mut().find(|a| a.id == identity.id) {
             Some(a) => {
+                // An ML-DSA-65 key is remembered once and never replaced:
+                // the caller asked the user first ([`Pairing::AddsPqKey`]).
+                if a.ml_dsa.is_none() && a.public_key == identity.public_key {
+                    a.ml_dsa = identity.ml_dsa.clone();
+                }
                 a.name = identity.name.clone();
                 a.exe = identity.exe.clone();
                 a.parent = identity.parent.clone();
@@ -1290,6 +1497,7 @@ impl AgentStore {
                 id: identity.id.clone(),
                 name: identity.name.clone(),
                 public_key: identity.public_key.clone(),
+                ml_dsa: identity.ml_dsa.clone(),
                 exe: identity.exe.clone(),
                 parent: identity.parent.clone(),
                 role: identity.role,
@@ -1610,12 +1818,19 @@ mod tests {
             name: "Claude Code".into(),
             version: "1".into(),
             agent_key: pk.clone(),
+            agent_key_mldsa: None,
             parent: Some("claude".into()),
             role: Role::Agent,
             browser: None,
             extension: None,
         };
-        AgentIdentity::new(&agent_id(key.verifying_key().as_bytes()), &hello, Some("/usr/bin/2secret".into()), None)
+        AgentIdentity::new(
+            &agent_id(key.verifying_key().as_bytes()),
+            None,
+            &hello,
+            Some("/usr/bin/2secret".into()),
+            None,
+        )
     }
 
     #[test]
@@ -1645,20 +1860,26 @@ mod tests {
             name: "\u{200B}".into(),
             version: String::new(),
             agent_key: String::new(),
+            agent_key_mldsa: None,
             parent: None,
             role: Role::Agent,
             browser: None,
             extension: None,
         };
-        assert_eq!(AgentIdentity::new("x", &hello, None, None).name, "An AI agent");
+        assert_eq!(AgentIdentity::new("x", None, &hello, None, None).name, "An AI agent");
         let hello = HelloParams {
             role: Role::Browser,
             browser: Some(" Google Chrome! ".into()),
             extension: Some("chrome-extension://abc/".into()),
             ..hello
         };
-        let ext =
-            AgentIdentity::new("x", &hello, Some("/Applications/2Secret.app/Contents/MacOS/2-secret".into()), None);
+        let ext = AgentIdentity::new(
+            "x",
+            None,
+            &hello,
+            Some("/Applications/2Secret.app/Contents/MacOS/2-secret".into()),
+            None,
+        );
         assert_eq!(ext.browser.as_deref(), Some("google-chrome"));
         assert_eq!(ext.name, "Google-chrome extension");
         assert_eq!(ext.display(), "Google-chrome extension");
@@ -1937,5 +2158,111 @@ mod tests {
         }
         assert_eq!(store.log.len(), MAX_LOG);
         assert_eq!(store.log[0].ts, 5);
+    }
+
+    #[test]
+    fn hello_v2_needs_both_signatures() {
+        let signer = AgentSigner::from_seed(&[7u8; 32]);
+        assert_eq!(signer.ml_dsa_public_b64(), AgentSigner::from_seed(&[7u8; 32]).ml_dsa_public_b64());
+        // The Ed25519 key is the seed itself, as in protocol 1: the id stays.
+        let ed = SigningKey::from_bytes(&[7u8; 32]);
+        assert_eq!(signer.public_key_b64(), b64(ed.verifying_key().as_bytes()));
+        assert_eq!(signer.id(), agent_id(ed.verifying_key().as_bytes()));
+        assert_eq!(unb64(&signer.ml_dsa_public_b64()).unwrap().len(), crate::agent_remote::ML_DSA_PUBLIC_KEY_LEN);
+
+        let nonce = [9u8; 32];
+        let hello = HelloParams {
+            protocol: 2,
+            name: "Claude Code".into(),
+            version: "1".into(),
+            agent_key: signer.public_key_b64(),
+            agent_key_mldsa: Some(signer.ml_dsa_public_b64()),
+            parent: None,
+            role: Role::Agent,
+            browser: None,
+            extension: None,
+        };
+        let auth = signer.sign_hello(&b64(&nonce)).unwrap();
+        let (id, ml_dsa) = verify_auth(&hello, &nonce, &auth).unwrap();
+        assert_eq!(id, signer.id());
+        assert_eq!(ml_dsa, Some(signer.ml_dsa_public_b64()));
+
+        assert!(verify_auth(&hello, &[8u8; 32], &auth).is_err(), "another nonce");
+        let other = AgentSigner::from_seed(&[8u8; 32]);
+        let theirs = other.sign_hello(&b64(&nonce)).unwrap();
+        let cases = [
+            ("no ML-DSA signature", AuthParams { signature_mldsa: None, ..auth.clone() }),
+            ("wrong ML-DSA signature", AuthParams { signature_mldsa: theirs.signature_mldsa.clone(), ..auth.clone() }),
+            ("wrong Ed25519 signature", AuthParams { signature: theirs.signature.clone(), ..auth.clone() }),
+            ("garbage", AuthParams { signature_mldsa: Some("!!".into()), ..auth.clone() }),
+            ("a protocol 1 signature", signer.sign_hello_v1(&b64(&nonce)).unwrap()),
+        ];
+        for (what, bad) in cases {
+            assert!(verify_auth(&hello, &nonce, &bad).is_err(), "{what}");
+        }
+        // The signatures cover both keys: another ML-DSA key with its own
+        // valid ML-DSA signature next to this Ed25519 signature fails.
+        let swapped = HelloParams { agent_key_mldsa: Some(other.ml_dsa_public_b64()), ..hello.clone() };
+        let theirs_for_swapped = other.sign_hello(&b64(&nonce)).unwrap();
+        let mixed = AuthParams { signature: auth.signature.clone(), ..theirs_for_swapped };
+        assert!(verify_auth(&swapped, &nonce, &mixed).is_err());
+        assert!(verify_auth(&HelloParams { agent_key_mldsa: None, ..hello.clone() }, &nonce, &auth).is_err());
+        assert!(verify_auth(&HelloParams { agent_key_mldsa: Some(b64(&[1u8; 32])), ..hello.clone() }, &nonce, &auth)
+            .is_err());
+
+        // Protocol 1: Ed25519 alone, and no ML-DSA key is proved, also when
+        // the hello names one.
+        let v1 = signer.sign_hello_v1(&b64(&nonce)).unwrap();
+        let old = HelloParams { protocol: 1, ..hello.clone() };
+        assert_eq!(verify_auth(&old, &nonce, &v1).unwrap(), (signer.id(), None));
+        assert!(verify_auth(&old, &nonce, &auth).is_err(), "a protocol 2 signature is not one of protocol 1");
+
+        // On the wire: the new fields are optional, as older agents send.
+        let json = serde_json::to_value(&auth).unwrap();
+        assert!(json["signature_mldsa"].is_string());
+        let old_auth: AuthParams = serde_json::from_str(r#"{"signature":"abc"}"#).unwrap();
+        assert_eq!(old_auth.signature_mldsa, None);
+        let old_hello: HelloParams = serde_json::from_str(r#"{"protocol":1,"agent_key":"abc"}"#).unwrap();
+        assert_eq!(old_hello.agent_key_mldsa, None);
+    }
+
+    #[test]
+    fn ml_dsa_key_is_remembered_once() {
+        let t = now();
+        let v1 = identity(&SigningKey::from_bytes(&[5u8; 32]));
+        assert_eq!(v1.ml_dsa, None);
+        let v2 = AgentIdentity { ml_dsa: Some(AgentSigner::from_seed(&[5u8; 32]).ml_dsa_public_b64()), ..v1.clone() };
+        let mut store = AgentStore::default();
+        assert_eq!(store.pairing(&v2), Pairing::New);
+        store.pair(&v1, t);
+        assert_eq!(store.pairing(&v1), Pairing::Known, "paired with protocol 1");
+        assert_eq!(store.pairing(&v2), Pairing::AddsPqKey, "asked once");
+        assert!(!store.is_paired(&v2));
+
+        store.pair(&v2, t);
+        assert_eq!(store.agent(&v2.id).unwrap().ml_dsa, v2.ml_dsa);
+        assert_eq!(store.pairing(&v2), Pairing::Known);
+        assert_eq!(store.pairing(&v1), Pairing::PqKeyMismatch, "no fallback to Ed25519 alone");
+        assert!(!store.is_paired(&v1));
+        let other =
+            AgentIdentity { ml_dsa: Some(AgentSigner::from_seed(&[6u8; 32]).ml_dsa_public_b64()), ..v2.clone() };
+        assert_eq!(store.pairing(&other), Pairing::PqKeyMismatch);
+        store.pair(&other, t);
+        store.pair(&v1, t);
+        assert_eq!(store.agent(&v2.id).unwrap().ml_dsa, v2.ml_dsa, "never replaced or dropped");
+
+        // A new agent that connects with protocol 2 is remembered with both keys.
+        store.revoke_agent(&v2.id);
+        assert_eq!(store.pairing(&v2), Pairing::New);
+        store.pair(&v2, t);
+        assert_eq!(store.pairing(&v2), Pairing::Known);
+        assert_eq!(store.pairing(&v1), Pairing::PqKeyMismatch);
+
+        // Records from before 1.22 have no ML-DSA key.
+        let mut old = serde_json::to_value(store.agent(&v2.id).unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("ml_dsa");
+        let old: AgentRecord = serde_json::from_value(old).unwrap();
+        assert_eq!(old.ml_dsa, None);
+        assert!(AgentError::pq_key_mismatch(true).message.contains("without one"));
     }
 }

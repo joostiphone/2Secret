@@ -7357,7 +7357,6 @@ dependencies = [
 name = "twosecret-agent"
 version = "1.21.0"
 dependencies = [
- "ed25519-dalek 2.2.0",
  "futures-util",
  "reqwest",
  "serde",

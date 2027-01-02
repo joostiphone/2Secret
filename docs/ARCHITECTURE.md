@@ -42,7 +42,7 @@ target including `wasm32-unknown-unknown`.
 | `merge` | Merging two items into one at the user's request: the fields that differ (`conflicts`) and the result of the choices (`merge`) |
 | `import`, `export` | 1Password, Bitwarden, KeePass, CSV importers; JSON/CSV/encrypted export |
 | `secret_ref` | `2s://` references, template injection |
-| `agent` | Agent Access: the socket protocol, agent identity (Ed25519), consent (`Ask`, grants, the encrypted store and log) and running requests against a `Session` |
+| `agent` | Agent Access: the socket protocol, agent identity (Ed25519 and ML-DSA-65), consent (`Ask`, grants, the encrypted store and log) and running requests against a `Session` |
 | `agent_remote` | Agents elsewhere: pairing codes, the agent's keys, the sealed and signed envelopes and the signed HTTP header of the relay through the sync server ([AGENT-PROTOCOL.md](AGENT-PROTOCOL.md)) |
 | `emergency_kit` | Printable Emergency Kit |
 | `storage` | Key/value storage trait, file and memory backends |
@@ -80,8 +80,8 @@ process, secret references, `2secret mcp`.
 
 Agent Access for AI tools: the Model Context Protocol server (JSON-RPC 2.0
 over stdin/stdout, written by hand) with its tools, the client of the desktop
-app's socket (`access.sock`, a named pipe on Windows), one Ed25519 key per AI
-tool, and the filter that replaces secrets by their `2s://` references in a
+app's socket (`access.sock`, a named pipe on Windows), one key seed per AI
+tool (Ed25519, and ML-DSA-65 derived from it), and the filter that replaces secrets by their `2s://` references in a
 program's output. Used by the CLI. It also holds the browser side of agentic
 autofill: the native messaging host loop (`host`, run by the desktop app when
 a browser starts it, 4-byte-length frames on stdin/stdout, connected to the

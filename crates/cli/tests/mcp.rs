@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use assert_cmd::Command;
 use predicates::prelude::*;
 use serde_json::{json, Value};
-use twosecret_core::agent::{verify_hello, AgentError};
+use twosecret_core::agent::{verify_auth, AgentError, AuthParams, HelloParams};
 use twosecret_core::util::{b64, random_bytes, unb64};
 
 const PW: &str = "Vq8#mT2!zL5@pR9$";
@@ -86,7 +86,7 @@ fn fake_app(home: &Path) -> Arc<Mutex<Seen>> {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut writer = stream;
                 let mut line = String::new();
-                let mut key: Option<String> = None;
+                let mut key: Option<HelloParams> = None;
                 let mut nonce: Option<Vec<u8>> = None;
                 while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
                     let msg: Value = serde_json::from_str(&line).unwrap();
@@ -98,19 +98,23 @@ fn fake_app(home: &Path) -> Arc<Mutex<Seen>> {
                     let answer = match method.as_str() {
                         "hello" => {
                             state.lock().unwrap().hello = Some(params.clone());
-                            key = params["agent_key"].as_str().map(str::to_string);
+                            key = serde_json::from_value::<HelloParams>(params.clone()).ok();
                             let n = random_bytes::<32>().to_vec();
                             nonce = Some(n.clone());
-                            Ok(json!({"protocol": 1, "app_version": "test", "nonce": b64(&n)}))
+                            Ok(json!({"protocol": 2, "app_version": "test", "nonce": b64(&n)}))
                         }
                         "auth" => {
-                            let sig = params["signature"].as_str().unwrap_or_default();
-                            match verify_hello(
-                                key.as_deref().unwrap_or_default(),
-                                nonce.as_deref().unwrap_or_default(),
-                                sig,
-                            ) {
-                                Ok(id) => Ok(json!({"agent_id": id, "state": "paired"})),
+                            // Both signatures, as the app checks them.
+                            let verified = match (&key, serde_json::from_value::<AuthParams>(params.clone())) {
+                                (Some(hello), Ok(auth)) => {
+                                    verify_auth(hello, nonce.as_deref().unwrap_or_default(), &auth)
+                                        .map(|(id, ml_dsa)| (id, ml_dsa.is_some()))
+                                }
+                                _ => Err(twosecret_core::Error::invalid("no hello")),
+                            };
+                            match verified {
+                                Ok((id, true)) => Ok(json!({"agent_id": id, "state": "paired"})),
+                                Ok((_, false)) => Err(AgentError::new(AgentError::DENIED, "no ML-DSA-65 signature")),
                                 Err(e) => Err(AgentError::new(AgentError::DENIED, e.to_string())),
                             }
                         }
@@ -226,8 +230,9 @@ fn mcp_talks_to_the_app() {
     let hello = seen.hello.as_ref().expect("the agent introduced itself");
     assert_eq!(hello["name"], "test-client", "the MCP client's name is what the app shows");
     assert_eq!(hello["version"], "0.1");
-    assert_eq!(hello["protocol"], 1);
+    assert_eq!(hello["protocol"], 2);
     assert!(unb64(hello["agent_key"].as_str().unwrap()).unwrap().len() == 32);
+    assert_eq!(unb64(hello["agent_key_mldsa"].as_str().unwrap()).unwrap().len(), 1952, "ML-DSA-65");
     assert_eq!(seen.methods.iter().filter(|m| *m == "hello").count(), 1, "one connection for the whole session");
     assert!(seen.methods.contains(&"read_many".to_string()));
     assert_eq!(seen.methods.iter().filter(|m| *m == "fill").count(), 2);

@@ -259,6 +259,7 @@ pub fn run(input: impl Read + Send + 'static, output: impl Write + Send + 'stati
         name: format!("{} extension", browser_label(&browser)),
         version: ext_version,
         agent_key: key.public_key_b64(),
+        agent_key_mldsa: Some(key.ml_dsa_public_b64()),
         parent: None,
         role: Role::Browser,
         browser: Some(browser.clone()),

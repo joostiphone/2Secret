@@ -13,7 +13,6 @@ twosecret-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 zeroize.workspace = true
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 # Agents elsewhere: the relay on the sync server, and the browser's
 # debugging port (plain ws:// on this computer, so no TLS).
 twosecret-client.workspace = true
