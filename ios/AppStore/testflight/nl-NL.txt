@@ -1,14 +1,13 @@
-2Secret 1.21.0
+2Secret 1.22.0
 
 WAT IS ER NIEUW
-- Voeg twee items samen tot één, bijvoorbeeld dezelfde login die twee keer is bewaard of twee keer binnenkwam met een import. Open een item, tik op het menu "..." en kies "Samenvoegen met...", of selecteer twee items in de lijst en tik op "Samenvoegen". Waar de twee verschillen (titel, wachtwoord, een veld), kies je per veld: dit item, het andere, of allebei. Websites, tags, notities, bijlagen en passkeys worden samengevoegd, een wachtwoord dat je niet houdt komt in de wachtwoordgeschiedenis, en het andere item gaat naar de prullenbak.
-- Watchtower: negeer een waarschuwing voor één item, met een reden, bijvoorbeeld een zwak wachtwoord op een router die geen langer wachtwoord aankan. Het telt dan niet meer mee in de score en staat onder "Genegeerde waarschuwingen", waar je het met "Weer tonen" ongedaan maakt. Het synchroniseert met het item, dus het geldt op al je apparaten en voor iedereen met wie je de kluis deelt. Een wachtwoord uit een datalek kun je niet negeren.
+- Post-quantumhandtekeningen voor AI-agents. Een AI-tool die je kluis gebruikt, bewijst nu met twee handtekeningen wie hij is: een klassieke (Ed25519) en een post-quantum (ML-DSA-65). 2Secret controleert ze allebei. Dit volgt het advies dat NIST op 30 december 2026 publiceerde.
+- Agents op een andere computer ("Agents op afstand") ondertekenen nu ook elke aanroep naar je sync-server met beide handtekeningen. Als je een agent bevestigt, geeft 2Secret de server de post-quantumsleutel van de agent; voor agents die je eerder bevestigde, doet het dat één keer vanzelf.
+- Op een computer vraagt een tool die je eerder toestond na de update één keer: "Nieuwe sleutel van deze agent onthouden?". Dat is één keer per tool te verwachten.
 
 TEST ALSJEBLIEFT
-1. Voeg twee items samen: maak twee logins voor dezelfde website met verschillende wachtwoorden, voeg ze samen en kies het andere wachtwoord. Kijk of het samengevoegde item beide websites heeft, of het oude wachtwoord in de wachtwoordgeschiedenis staat en of het andere item in de prullenbak ligt.
-2. Probeer ook samen te voegen door twee items in de lijst te selecteren en op "Samenvoegen" te tikken, en probeer "Liever ... houden".
-3. Open in Watchtower een lijst (bijvoorbeeld Zwakke wachtwoorden), tik op "Negeren" naast een item en geef een reden. Kijk of de score omhooggaat en of de waarschuwing ook op je andere apparaten onder "Genegeerde waarschuwingen" staat. Tik daarna op "Weer tonen".
-4. Wijzig het wachtwoord van een item met een genegeerde waarschuwing: is het nieuwe wachtwoord ook zwak, dan moet de waarschuwing terugkomen.
-5. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
+1. Gebruik je een agent op afstand: laat hem iets vragen terwijl 2Secret op je iPhone open is, en kijk of de vraag verschijnt en het antwoord bij de agent aankomt.
+2. Koppel een nieuwe agent op afstand (Instellingen, Agents op afstand) en bevestig hem op je iPhone. Kijk of hij meteen iets kan vragen.
+3. Synchroniseren met je andere apparaten: voeg op het ene apparaat een item toe of wijzig er een, en kijk of het op het andere verschijnt.
 
 Iets gevonden? Maak een schermafbeelding en deel die als bètafeedback, of stuur feedback vanuit de TestFlight-app.

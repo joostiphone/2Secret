@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.22.0
 
 - Post-quantum signatures for AI tools (#33). On 30 December 2026 NIST
   deprecated Ed25519 on its own; 2Secret now uses it only next to ML-DSA-65
