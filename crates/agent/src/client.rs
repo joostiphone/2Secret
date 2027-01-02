@@ -132,6 +132,7 @@ impl AppClient {
             name: name.to_string(),
             version: version.to_string(),
             agent_key: key.public_key_b64(),
+            agent_key_mldsa: Some(key.ml_dsa_public_b64()),
             parent: parent.map(str::to_string),
             role: Role::Agent,
             browser: None,
@@ -143,8 +144,23 @@ impl AppClient {
     /// Introduce whoever `hello` describes (an agent, or the browser
     /// extension through the native messaging host) and prove the key.
     pub fn hello_auth_as(&mut self, key: &AgentKey, hello: &HelloParams) -> Result<AuthResult, ClientError> {
-        let hello = HelloParams { protocol: PROTOCOL, agent_key: key.public_key_b64(), ..hello.clone() };
-        let answer: HelloResult = self.call("hello", serde_json::to_value(&hello)?)?;
+        let hello = HelloParams {
+            protocol: PROTOCOL,
+            agent_key: key.public_key_b64(),
+            agent_key_mldsa: Some(key.ml_dsa_public_b64()),
+            ..hello.clone()
+        };
+        let answer: HelloResult = match self.call("hello", serde_json::to_value(&hello)?) {
+            // An app from before protocol 2 refuses the hello with these words.
+            Err(ClientError::Rpc(e)) if e.message.starts_with("2Secret speaks agent protocol 1,") => {
+                return Err(ClientError::Protocol(
+                    "the 2Secret app on this computer is older than this program (it speaks agent protocol 1); \
+                     update the app"
+                        .into(),
+                ));
+            }
+            other => other?,
+        };
         if answer.protocol != PROTOCOL {
             return Err(ClientError::Protocol(format!(
                 "2Secret speaks agent protocol {}, this program protocol {PROTOCOL}; update one of them",
@@ -152,8 +168,8 @@ impl AppClient {
             )));
         }
         self.app_version = Some(answer.app_version.clone());
-        let signature = key.sign_hello(&answer.nonce).map_err(|e| ClientError::Protocol(e.to_string()))?;
-        let auth: AuthResult = self.call("auth", json!({ "signature": signature }))?;
+        let signatures = key.sign_hello(&answer.nonce).map_err(|e| ClientError::Protocol(e.to_string()))?;
+        let auth: AuthResult = self.call("auth", serde_json::to_value(&signatures)?)?;
         self.agent_id = Some(auth.agent_id.clone());
         Ok(auth)
     }

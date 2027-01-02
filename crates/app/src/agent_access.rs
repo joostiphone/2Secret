@@ -37,8 +37,8 @@ use serde_json::{json, Value};
 use tokio::sync::Notify;
 use twosecret_core::agent::{
     self, browser_label, ActionKind, AgentError, AgentIdentity, AgentStore, Ask, AuthParams, AuthResult, BrowserInfo,
-    Decision, FillOutcomeParams, FillParams, HelloParams, HelloResult, Outcome, Request, Role, StatusResult, UntilLock,
-    WaitResult, GRANT_HOURS, MAX_LINE, PROTOCOL,
+    Decision, FillOutcomeParams, FillParams, HelloParams, HelloResult, Outcome, Pairing, Request, Role, StatusResult,
+    UntilLock, WaitResult, GRANT_HOURS, MAX_LINE, MIN_PROTOCOL, PROTOCOL,
 };
 use twosecret_core::crypto::EncString;
 use twosecret_core::util::{now, unb64};
@@ -302,14 +302,25 @@ fn serve(reader: impl Read, mut writer: impl Write, peer: Peer, generation: u64)
             return;
         }
     };
-    if hello.protocol != PROTOCOL {
-        let message = format!("2Secret speaks agent protocol {PROTOCOL}, the agent protocol {}", hello.protocol);
+    // Protocol 1 (Ed25519 alone) for one more version; the store refuses it
+    // for an agent whose ML-DSA-65 key it remembers (`Pairing::PqKeyMismatch`).
+    if !(MIN_PROTOCOL..=PROTOCOL).contains(&hello.protocol) {
+        // Agents before protocol 2 look for these words.
+        let message = format!(
+            "2Secret speaks agent protocol {MIN_PROTOCOL} to {PROTOCOL}, the agent protocol {}; update one of them",
+            hello.protocol
+        );
         let _ = write_reply(&mut writer, &id, Err(AgentError::invalid(message)));
         return;
     }
     let nonce = agent::new_nonce();
-    let answer =
-        HelloResult { protocol: PROTOCOL, app_version: env!("CARGO_PKG_VERSION").to_string(), nonce: nonce.clone() };
+    // The answer names the agent's own protocol: an agent of protocol 1
+    // refuses any other.
+    let answer = HelloResult {
+        protocol: hello.protocol,
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        nonce: nonce.clone(),
+    };
     if write_reply(&mut writer, &id, serde_json::to_value(answer).map_err(|e| AgentError::invalid(e.to_string())))
         .is_err()
     {
@@ -325,14 +336,14 @@ fn serve(reader: impl Read, mut writer: impl Write, peer: Peer, generation: u64)
         }
     };
     let nonce_bytes = unb64(&nonce).unwrap_or_default();
-    let agent_id = match agent::verify_hello(&hello.agent_key, &nonce_bytes, &auth.signature) {
-        Ok(id) => id,
+    let (agent_id, ml_dsa) = match agent::verify_auth(&hello, &nonce_bytes, &auth) {
+        Ok(verified) => verified,
         Err(e) => {
             let _ = write_reply(&mut writer, &id, Err(AgentError::new(AgentError::DENIED, e.to_string())));
             return;
         }
     };
-    let identity = AgentIdentity::new(&agent_id, &hello, peer.exe.clone(), peer.parent);
+    let identity = AgentIdentity::new(&agent_id, ml_dsa, &hello, peer.exe.clone(), peer.parent);
     // A browser connection receives logins, so it has to be 2Secret's own
     // native messaging host: the same program as this one.
     #[cfg(feature = "desktop")]
@@ -688,15 +699,21 @@ fn handle(request: AccessRequest) {
     let ts = now();
     match &request.kind {
         Kind::Connect(identity) => {
-            let paired = STORE.peek().as_ref().is_some_and(|s| s.is_paired(identity));
-            if paired {
-                if let Some(store) = STORE.write().as_mut() {
-                    store.pair(identity, ts);
+            let pairing = STORE.peek().as_ref().map_or(Pairing::New, |s| s.pairing(identity));
+            match pairing {
+                Pairing::Known => {
+                    if let Some(store) = STORE.write().as_mut() {
+                        store.pair(identity, ts);
+                    }
+                    save_store();
+                    let _ = request.reply.send(Ok(auth_result(identity)));
                 }
-                save_store();
-                let _ = request.reply.send(Ok(auth_result(identity)));
-            } else {
-                prompt(identity.clone(), Ask::connect(), request);
+                // The question says which: a new agent, or a known one that
+                // now has a post-quantum key as well.
+                Pairing::New | Pairing::AddsPqKey => prompt(identity.clone(), Ask::connect(), request),
+                Pairing::PqKeyMismatch => {
+                    let _ = request.reply.send(Err(AgentError::pq_key_mismatch(identity.ml_dsa.is_none())));
+                }
             }
         }
         Kind::Call { agent, request: req } => {
@@ -956,7 +973,11 @@ pub fn AgentPrompt() -> Element {
     let who = prompt.identity.display();
     let ask = prompt.ask.clone();
     let is_browser = prompt.identity.role == Role::Browser;
+    // An agent allowed before that now also proves an ML-DSA-65 key.
+    let adds_pq_key = ask.action == ActionKind::Connect
+        && STORE.peek().as_ref().is_some_and(|s| s.pairing(&prompt.identity) == Pairing::AddsPqKey);
     let title = match ask.action {
+        ActionKind::Connect if adds_pq_key => t("agent.title_connect_pq"),
         ActionKind::Connect if is_browser => t("agent.title_connect_browser"),
         ActionKind::Connect => t("agent.title_connect"),
         ActionKind::Fill => t("agent.title_fill"),
@@ -972,6 +993,7 @@ pub fn AgentPrompt() -> Element {
     });
     let remote = prompt.identity.remote;
     let text = match (ask.action, ask.targets.as_slice()) {
+        (ActionKind::Connect, _) if adds_pq_key => t("agent.connect_pq_ask").replace("{agent}", &who),
         (ActionKind::Connect, _) if is_browser => t("agent.connect_browser_ask").replace("{browser}", &who),
         (ActionKind::Connect, _) => t("agent.connect_ask").replace("{agent}", &who),
         (ActionKind::Fill, targets) if remote => t(if submit { "remote.fill_ask" } else { "remote.fill_only_ask" })

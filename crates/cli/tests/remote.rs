@@ -217,7 +217,9 @@ async fn pair_ask_and_revoke_through_the_relay() {
         paired_on: Some("laptop".into()),
     };
     let enc = record.seal(owner.account_key(), &owner.account().id, &dto.id).unwrap();
-    client.confirm_agent(&dto.id, enc).await.unwrap();
+    client.confirm_agent(&dto.id, enc, proof.ml_dsa.clone()).await.unwrap();
+    let listed = client.agents().await.unwrap().into_iter().find(|a| a.id == dto.id).unwrap();
+    assert_eq!(listed.ml_dsa, proof.ml_dsa, "the server checks the agent's calls with both keys from here on");
 
     // The owner's 2Secret answers in the background while the agent asks.
     let session = Arc::new(Mutex::new(owner));
@@ -339,7 +341,7 @@ async fn a_record_without_an_ml_dsa_key_means_pairing_again() {
         paired_on: Some("laptop".into()),
     };
     let enc = record.seal(owner.account_key(), &owner.account().id, &dto.id).unwrap();
-    client.confirm_agent(&dto.id, enc).await.unwrap();
+    client.confirm_agent(&dto.id, enc, None).await.unwrap();
 
     let session = Arc::new(Mutex::new(owner));
     let stop = Arc::new(AtomicBool::new(false));

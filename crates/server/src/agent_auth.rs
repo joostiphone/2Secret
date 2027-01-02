@@ -1,9 +1,16 @@
 //! Who is calling the agent routes: the signed `X-2Secret-Agent` header
 //! (`twosecret_core::agent_remote::HttpSignature`) over the method, the path,
-//! the body, a time and a nonce. The server checks the signature with the
-//! Ed25519 key it stored for the agent, refuses a time more than five
-//! minutes off, a nonce it saw before (within that window), an agent the
-//! owner revoked and one the owner has not confirmed.
+//! the body, a time and a nonce, and the ML-DSA-65 signature of the same
+//! bytes in `X-2Secret-Agent-MLDSA`. The server checks the first with the
+//! Ed25519 key it stored for the agent and the second with the ML-DSA-65 key
+//! the owner's app gave it, refuses a time more than five minutes off, a
+//! nonce it saw before (within that window), an agent the owner revoked and
+//! one the owner has not confirmed.
+//!
+//! An agent from before 1.22 sends no ML-DSA-65 signature. Until an agent
+//! has sent one, a call with Ed25519 alone is still taken; from the first
+//! valid one on (`ml_dsa_seen`), never again, so its calls cannot fall back
+//! to one signature.
 //!
 //! Handlers take the raw `HeaderMap` and `Bytes` so the body the signature
 //! covers is the body that is parsed afterwards.
@@ -14,7 +21,7 @@ use std::sync::Mutex;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, Uri};
 use rusqlite::{params, Connection, OptionalExtension};
-use twosecret_core::agent_remote::{HttpSignature, HTTP_HEADER, HTTP_SKEW_SECONDS};
+use twosecret_core::agent_remote::{HttpSignature, MlDsaPublicKey, HTTP_HEADER, HTTP_HEADER_MLDSA, HTTP_SKEW_SECONDS};
 use twosecret_core::util::now;
 
 use crate::client_ip::ClientIp;
@@ -61,23 +68,40 @@ struct AgentRow {
     ed25519: String,
     confirmed: bool,
     revoked: bool,
+    /// The ML-DSA-65 key the owner's app gave (base64).
+    ml_dsa: Option<String>,
+    /// The agent signed a call with it: from then on it has to.
+    ml_dsa_seen: bool,
 }
 
 fn agent_row(conn: &Connection, agent_id: &str) -> rusqlite::Result<Option<AgentRow>> {
     conn.query_row(
-        "SELECT account_id, ed25519, record IS NOT NULL, revoked_at > 0 FROM agents WHERE id = ?1",
+        "SELECT account_id, ed25519, record IS NOT NULL, revoked_at > 0, ml_dsa, ml_dsa_seen FROM agents WHERE id = ?1",
         [agent_id],
-        |r| Ok(AgentRow { account_id: r.get(0)?, ed25519: r.get(1)?, confirmed: r.get(2)?, revoked: r.get(3)? }),
+        |r| {
+            Ok(AgentRow {
+                account_id: r.get(0)?,
+                ed25519: r.get(1)?,
+                confirmed: r.get(2)?,
+                revoked: r.get(3)?,
+                ml_dsa: r.get(4)?,
+                ml_dsa_seen: r.get(5)?,
+            })
+        },
     )
     .optional()
 }
 
-/// The header, parsed; its signature is not checked yet.
+/// The headers, parsed; their signatures are not checked yet.
 pub fn signature(headers: &HeaderMap) -> ApiResult<HttpSignature> {
     let header = headers.get(HTTP_HEADER).and_then(|v| v.to_str().ok()).ok_or_else(|| {
         ApiError::new(axum::http::StatusCode::UNAUTHORIZED, "agent_signature", "agent signature required")
     })?;
-    HttpSignature::parse(header).map_err(|_| bad_signature())
+    let ml_dsa = match headers.get(HTTP_HEADER_MLDSA) {
+        None => None,
+        Some(v) => Some(v.to_str().map_err(|_| bad_signature())?),
+    };
+    HttpSignature::parse(header).and_then(|s| s.with_ml_dsa(ml_dsa)).map_err(|_| bad_signature())
 }
 
 fn bad_signature() -> ApiError {
@@ -135,7 +159,23 @@ pub async fn verify(
     // An unknown agent gets the same answer as a wrong signature: nothing to
     // learn from the difference.
     let row = row.ok_or_else(bad_signature).map_err(refuse)?;
-    sig.verify(&row.ed25519, method.as_str(), &signed_path(uri), body, at).map_err(|_| refuse(bad_signature()))?;
+    let path = signed_path(uri);
+    sig.verify(&row.ed25519, method.as_str(), &path, body, at).map_err(|_| refuse(bad_signature()))?;
+    // The second signature, once the owner's app gave the key.
+    let mut first_ml_dsa = false;
+    if let Some(key) = &row.ml_dsa {
+        if sig.signature_mldsa.is_some() {
+            let key = MlDsaPublicKey::from_b64(key).map_err(|_| refuse(bad_signature()))?;
+            sig.verify_ml_dsa(&key, method.as_str(), &path, body).map_err(|_| refuse(bad_signature()))?;
+            first_ml_dsa = !row.ml_dsa_seen;
+        } else if row.ml_dsa_seen {
+            return Err(refuse(ApiError::new(
+                axum::http::StatusCode::UNAUTHORIZED,
+                "agent_signature",
+                "this agent signs its calls with ML-DSA-65 as well, and the signature is missing",
+            )));
+        }
+    }
     if !state.agent_nonces.first_time(&sig.agent_id, &sig.nonce, at) {
         return Err(refuse(bad_signature()));
     }
@@ -163,7 +203,10 @@ pub async fn verify(
     state
         .db
         .run(move |c| {
-            c.execute("UPDATE agents SET last_seen_at = ?1 WHERE id = ?2", params![at, seen])?;
+            c.execute(
+                "UPDATE agents SET last_seen_at = ?1, ml_dsa_seen = ml_dsa_seen OR ?3 WHERE id = ?2",
+                params![at, seen, first_ml_dsa],
+            )?;
             Ok(())
         })
         .await?;

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- Post-quantum signatures for AI tools (#33). On 30 December 2026 NIST
+  deprecated Ed25519 on its own; 2Secret now uses it only next to ML-DSA-65
+  (FIPS 204), with both signatures checked.
+  - **Agent Access** (`2secret mcp`, the browser connection): agent
+    protocol 2. Each tool proves its key with an Ed25519 and an ML-DSA-65
+    signature. The ML-DSA-65 key follows from the key file the tool already
+    has, so nothing new is stored and the agent ids stay the same. A tool
+    you allowed before asks once after the update (*Remember the new key of
+    this agent?*); from then on 2Secret refuses it without that key.
+    Protocol 1 (Ed25519 alone) still connects in this version, for a tool
+    that never sent a post-quantum key; a later version refuses it.
+  - **Agents elsewhere**: their calls to the sync server carry an ML-DSA-65
+    signature next to the Ed25519 one (`X-2Secret-Agent-MLDSA`). The owner's
+    app gives the server the agent's ML-DSA-65 key with the confirmation,
+    and once for an agent confirmed before. Once an agent has signed a call
+    with it, the server refuses its calls with Ed25519 alone. Requests
+    themselves were already signed with both.
+  - A newer `2secret` with an older app says to update the app.
+
 ## 1.21.0
 
 - Watchtower: a warning can be ignored for one item, with a reason, for

@@ -12,12 +12,13 @@ use serde_json::json;
 use tower::ServiceExt;
 use twosecret_core::agent::AgentError;
 use twosecret_core::agent_remote::{
-    self, AgentRecordData, HttpSignature, PairingCode, RemoteKeys, HTTP_HEADER, PAIRING_SECONDS, REQUEST_SECONDS,
+    self, AgentRecordData, HttpSignature, PairingCode, RemoteKeys, HTTP_HEADER, HTTP_HEADER_MLDSA, PAIRING_SECONDS,
+    REQUEST_SECONDS,
 };
 use twosecret_core::api::{
-    AgentAnswerRequest, AgentDto, AgentRequestDto, AgentRequestState, AgentRequestStatus, ConfirmAgentRequest,
-    CreatePairingRequest, PairAgentRequest, PairAgentResponse, PairingInfo, PostAgentRequest, RegisterRequest,
-    SessionResponse,
+    AgentAnswerRequest, AgentDto, AgentMlDsaRequest, AgentRequestDto, AgentRequestState, AgentRequestStatus,
+    ConfirmAgentRequest, CreatePairingRequest, PairAgentRequest, PairAgentResponse, PairingInfo, PostAgentRequest,
+    RegisterRequest, SessionResponse,
 };
 use twosecret_core::crypto::{AccountPublicKeys, KdfParams};
 use twosecret_core::session::Session;
@@ -38,9 +39,22 @@ fn as_owner<T: serde::Serialize>(method: &str, path: &str, token: &str, body: Op
     }
 }
 
-/// A call signed by the agent, at time `at`.
+/// A call signed by the agent, at time `at`, with both signatures.
 fn agent_at(keys: &RemoteKeys, method: &str, path: &str, body: Vec<u8>, at: i64) -> Request<Body> {
     let sig = HttpSignature::sign(keys, method, path, &body, at);
+    Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "application/json")
+        .header(HTTP_HEADER, sig.header())
+        .header(HTTP_HEADER_MLDSA, sig.ml_dsa_header().unwrap())
+        .body(Body::from(body))
+        .unwrap()
+}
+
+/// A call as an agent before 1.22 makes it: Ed25519 alone.
+fn agent_ed25519_only(keys: &RemoteKeys, method: &str, path: &str, body: Vec<u8>) -> Request<Body> {
+    let sig = HttpSignature::sign(keys, method, path, &body, now());
     Request::builder()
         .method(method)
         .uri(path)
@@ -153,8 +167,20 @@ async fn pair(app: &App, owner: &Owner, name: &str) -> (PairingCode, RemoteKeys)
     (code, keys)
 }
 
-/// The owner opens the proof and confirms the agent.
+/// The owner opens the proof and confirms the agent, and gives the server
+/// its ML-DSA-65 key.
 async fn confirm(app: &App, owner: &Owner, code: &PairingCode, keys: &RemoteKeys) -> AgentRecordData {
+    confirm_with(app, owner, code, keys, true).await
+}
+
+/// `with_ml_dsa: false` as the app before 1.22 confirmed.
+async fn confirm_with(
+    app: &App,
+    owner: &Owner,
+    code: &PairingCode,
+    keys: &RemoteKeys,
+    with_ml_dsa: bool,
+) -> AgentRecordData {
     let resp = app.clone().oneshot(as_owner("GET", "/api/v1/agents", &owner.token, None::<&()>)).await.unwrap();
     let agents: Vec<AgentDto> = read(resp).await;
     let dto = agents.iter().find(|a| a.id == keys.agent_id()).expect("pending agent listed");
@@ -184,7 +210,7 @@ async fn confirm(app: &App, owner: &Owner, code: &PairingCode, keys: &RemoteKeys
             "PUT",
             &format!("/api/v1/agents/{}", keys.agent_id()),
             &owner.token,
-            Some(&ConfirmAgentRequest { record: enc }),
+            Some(&ConfirmAgentRequest { record: enc, ml_dsa: proof.ml_dsa.clone().filter(|_| with_ml_dsa) }),
         ))
         .await
         .unwrap();
@@ -393,6 +419,156 @@ async fn signatures_nonces_and_clocks() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn ml_dsa_header_is_checked() {
+    // More open requests than `setup` allows: each call below posts one.
+    let app = app(AppState::in_memory(Config::default()).unwrap());
+    let alice = sign_up(&app, "alice@example.com").await;
+    let path = "/api/v1/agent/requests";
+    let body = |keys: &RemoteKeys| {
+        let sealed = agent_remote::seal_request(keys, &alice.keys, "ping", json!({}), now()).unwrap();
+        serde_json::to_vec(&PostAgentRequest { id: sealed.id, request: sealed.request }).unwrap()
+    };
+    let listed = |app: App, id: String| {
+        let token = alice.token.clone();
+        async move {
+            let resp = app.oneshot(as_owner("GET", "/api/v1/agents", &token, None::<&()>)).await.unwrap();
+            let agents: Vec<AgentDto> = read(resp).await;
+            agents.into_iter().find(|a| a.id == id).unwrap().ml_dsa
+        }
+    };
+    let set_key = |app: App, id: String, key: String| {
+        let token = alice.token.clone();
+        async move {
+            let req = AgentMlDsaRequest { ml_dsa: key };
+            let resp =
+                app.oneshot(as_owner("PUT", &format!("/api/v1/agents/{id}/ml-dsa"), &token, Some(&req))).await.unwrap();
+            resp.status()
+        }
+    };
+
+    // Confirmed by an app before 1.22: the server has no ML-DSA key, and
+    // takes Ed25519 alone.
+    let (code, keys) = pair(&app, &alice, "Old").await;
+    confirm_with(&app, &alice, &code, &keys, false).await;
+    assert_eq!(listed(app.clone(), keys.agent_id()).await, None);
+    let resp = app.clone().oneshot(agent_ed25519_only(&keys, "POST", path, body(&keys))).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+
+    // The owner's app gives the key from the record: once, the same again
+    // is fine, another one or garbage is refused.
+    let ml_dsa = keys.ml_dsa_public().to_b64();
+    assert_eq!(set_key(app.clone(), keys.agent_id(), ml_dsa.clone()).await, StatusCode::NO_CONTENT);
+    assert_eq!(set_key(app.clone(), keys.agent_id(), ml_dsa.clone()).await, StatusCode::NO_CONTENT);
+    let other = RemoteKeys::generate().ml_dsa_public().to_b64();
+    assert_eq!(set_key(app.clone(), keys.agent_id(), other).await, StatusCode::CONFLICT);
+    assert_eq!(set_key(app.clone(), keys.agent_id(), b64(b"short")).await, StatusCode::BAD_REQUEST);
+    assert_eq!(set_key(app.clone(), "AAAA-BBBB-CCCC-DDDD".into(), ml_dsa.clone()).await, StatusCode::NOT_FOUND);
+    assert_eq!(listed(app.clone(), keys.agent_id()).await, Some(ml_dsa.clone()));
+    let bob = sign_up(&app, "bob@example.com").await;
+    let req = AgentMlDsaRequest { ml_dsa: ml_dsa.clone() };
+    let resp = app
+        .clone()
+        .oneshot(as_owner("PUT", &format!("/api/v1/agents/{}/ml-dsa", keys.agent_id()), &bob.token, Some(&req)))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND, "another account's agent");
+
+    // Until the agent signs with ML-DSA-65 once, Ed25519 alone still goes
+    // (an agent before 1.22).
+    let resp = app.clone().oneshot(agent_ed25519_only(&keys, "POST", path, body(&keys))).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    // A wrong ML-DSA signature: the one of another call.
+    let bytes = body(&keys);
+    let sig = HttpSignature::sign(&keys, "POST", path, &bytes, now());
+    let another = HttpSignature::sign(&keys, "POST", path, &bytes, now());
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(path)
+                .header(HTTP_HEADER, sig.header())
+                .header(HTTP_HEADER_MLDSA, another.ml_dsa_header().unwrap())
+                .body(Body::from(bytes.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(error_code(resp).await, "agent_signature");
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(path)
+                .header(HTTP_HEADER, sig.header())
+                .header(HTTP_HEADER_MLDSA, "not-a-signature")
+                .body(Body::from(bytes))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    // Both signatures; from then on never Ed25519 alone.
+    let resp = app.clone().oneshot(agent_at(&keys, "POST", path, body(&keys), now())).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let resp = app.clone().oneshot(agent_ed25519_only(&keys, "POST", path, body(&keys))).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "no fallback to one signature");
+    assert_eq!(error_code(resp).await, "agent_signature");
+
+    // Confirmed by an app from 1.22: the key comes with the confirmation,
+    // and a signature by another ML-DSA key is refused at once.
+    let (code, keys) = pair(&app, &alice, "New").await;
+    confirm(&app, &alice, &code, &keys).await;
+    assert_eq!(listed(app.clone(), keys.agent_id()).await, Some(keys.ml_dsa_public().to_b64()));
+    let resp = app.clone().oneshot(agent_at(&keys, "POST", path, body(&keys), now())).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let stranger = RemoteKeys::generate();
+    let bytes = body(&keys);
+    let sig = HttpSignature::sign(&keys, "POST", path, &bytes, now());
+    let forged = HttpSignature::sign(&stranger, "POST", path, &bytes, now());
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(path)
+                .header(HTTP_HEADER, sig.header())
+                .header(HTTP_HEADER_MLDSA, forged.ml_dsa_header().unwrap())
+                .body(Body::from(bytes))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    // A confirmation with a malformed key is refused.
+    let (_code, keys) = pair(&app, &alice, "Bad").await;
+    let resp = app.clone().oneshot(as_owner("GET", "/api/v1/agents", &alice.token, None::<&()>)).await.unwrap();
+    let agents: Vec<AgentDto> = read(resp).await;
+    assert!(agents.iter().any(|a| a.id == keys.agent_id() && a.record.is_none()));
+    let enc = AgentRecordData {
+        name: "Bad".into(),
+        version: String::new(),
+        keys: keys.public(),
+        ml_dsa: Some(keys.ml_dsa_public().to_b64()),
+        fingerprint: keys.fingerprint(),
+        paired_at: now(),
+        device: None,
+        paired_on: None,
+    }
+    .seal(alice.session.account_key(), &alice.session.account().id, &keys.agent_id())
+    .unwrap();
+    let req = ConfirmAgentRequest { record: enc, ml_dsa: Some("AAAA".into()) };
+    let resp = app
+        .clone()
+        .oneshot(as_owner("PUT", &format!("/api/v1/agents/{}", keys.agent_id()), &alice.token, Some(&req)))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

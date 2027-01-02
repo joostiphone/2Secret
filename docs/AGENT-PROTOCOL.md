@@ -28,10 +28,11 @@ three, `fingerprint(SHA-256(x25519 ‖ ml_kem ‖ ed25519))`.
 
 The agent signs every request twice, with Ed25519 and with ML-DSA-65
 (FIPS 204), and the owner's app takes a request only when both signatures
-verify (§5): forging one means breaking both. The server stores and lists
-the X25519, ML-KEM-768 and Ed25519 keys only. The ML-DSA-65 key travels
-inside the sealed proof (§2) and the encrypted record (§3), which the server
-cannot open, so the server and its routes are the same as before.
+verify (§5): forging one means breaking both. The agent does not send its
+ML-DSA-65 key to the server: it travels inside the sealed proof (§2) and
+the encrypted record (§3), which the server cannot open. From 1.22 the
+owner's app gives the server that key from the record (§3), so the server
+can check the ML-DSA-65 signature of the agent's calls as well (§4).
 
 Envelopes to the account are `HybridSealedBox`es (X25519 + ML-KEM-768, see
 SECURITY.md, *Quantum-resistant sharing*). Answers are symmetric
@@ -114,8 +115,11 @@ Every signed-in device lists the account's agents:
 
 ```
 GET /api/v1/agents
-→ 200 [ { "id", "keys", "token_hash"?, "proof"?, "record"?, "created_at", "expires_at"?, "last_seen_at"? } ]
+→ 200 [ { "id", "keys", "token_hash"?, "proof"?, "record"?, "created_at", "expires_at"?, "last_seen_at"?, "ml_dsa"? } ]
 ```
+
+`ml_dsa` is the agent's ML-DSA-65 key the server checks its calls with, once
+the owner's app gave it.
 
 The device that made the code recognises its `token_hash`, opens `proof`
 with the account's keys and checks that
@@ -132,7 +136,7 @@ on *Confirm* writes the record every device can open:
 
 ```
 PUT /api/v1/agents/{id}
-{ "record": EncString }
+{ "record": EncString, "ml_dsa": "<base64>" }
 → 204
 ```
 
@@ -143,7 +147,19 @@ server has no copy it could swap. Opening a record checks that its keys are
 the keys the server lists and that `ml_dsa` is an ML-DSA-65 public key; a
 mismatch means the server swapped keys and the agent is ignored. A record
 without `ml_dsa` was written before agents signed with ML-DSA-65; see
-*Agents paired before ML-DSA-65* below. Until the
+*Agents paired before ML-DSA-65* below. The `ml_dsa` next to the record
+(from 1.22; a server from before ignores it) is the same key in plain
+base64, for the server's check of the agent's calls (§4). For an agent
+confirmed before 1.22 the app gives it once, from the record:
+
+```
+PUT /api/v1/agents/{id}/ml-dsa
+{ "ml_dsa": "<base64>" }
+→ 204 (also when the server has this key already)
+→ 409 the server has another key for the agent; 404 no confirmed agent (or a server before 1.22)
+```
+
+The server sets the key once and never replaces it. Until the
 record exists the agent cannot ask (403 `agent_not_confirmed`); a pending
 agent is deleted when its code's time runs out.
 
@@ -158,27 +174,37 @@ Every call of an agent carries
 
 ```
 X-2Secret-Agent: <agent id>.<unix seconds>.<nonce>.<signature>
+X-2Secret-Agent-MLDSA: <ML-DSA-65 signature>
 ```
 
-with `nonce` 16 random bytes (base64url) and `signature` (base64url) the
-Ed25519 signature over
+with `nonce` 16 random bytes (base64url), `signature` (base64url) the
+Ed25519 signature and the second header (base64url, 4412 characters) the
+ML-DSA-65 signature (pure, empty context) over
 
 ```
 "2secret/v1/agent-http" ‖ "\n" ‖ METHOD ‖ "\n" ‖ path-and-query ‖ "\n" ‖ hex(SHA-256(body)) ‖ "\n" ‖ seconds ‖ "\n" ‖ nonce
 ```
 
-The server verifies it with the agent's stored Ed25519 key (for `/agent/pair`
-with the key in the body), refuses a time more than 300 s off and a nonce it
-saw within that window (401 `agent_signature`), counts the call against the
-agent's limit (60 per 15 minutes, 429) and updates `last_seen_at`.
+The server verifies the first with the agent's stored Ed25519 key (for
+`/agent/pair` with the key in the body) and, once the owner's app gave it
+the agent's ML-DSA-65 key (§3), the second with that key. It refuses a time
+more than 300 s off and a nonce it saw within that window (401
+`agent_signature`), counts the call against the agent's limit (60 per 15
+minutes, 429) and updates `last_seen_at`.
 
-The header is signed with Ed25519 only, and it is for the server's routing
-and limits only. The owner's apps never rely on it: the secrecy and
-integrity of the content rest on the envelopes below, and the app checks
-both of the agent's signatures (Ed25519 and ML-DSA-65) inside the request
-envelope. Whoever forges the header (a malicious server, or anyone who can
-forge Ed25519 signatures) can at most use up the agent's limits or post
-envelopes that the app refuses.
+An agent before 1.22 sends no second header. The server takes a call with
+Ed25519 alone until the agent has sent one valid ML-DSA-65 header; from then
+on it refuses such a call (401 `agent_signature`), so the agent's calls
+cannot fall back to one signature. A server before 1.22 ignores the second
+header.
+
+The headers are for the server's routing and limits only. The owner's apps
+never rely on them: the secrecy and integrity of the content rest on the
+envelopes below, and the app checks both of the agent's signatures
+(Ed25519 and ML-DSA-65) inside the request envelope. Whoever forges the
+headers (a malicious server, or anyone who can forge the signatures of an
+agent that has not sent an ML-DSA-65 header yet) can at most use up the
+agent's limits or post envelopes that the app refuses.
 
 ## 5. Requests
 
@@ -282,8 +308,8 @@ new requests and proofs as it did the old ones.
 
 ## What the server sees
 
-Agent ids and public keys (X25519, ML-KEM-768 and Ed25519; never the
-ML-DSA-65 key), which account an agent belongs to, when it paired
+Agent ids and public keys (X25519, ML-KEM-768 and Ed25519, and from 1.22
+the ML-DSA-65 key the owner's app gave it), which account an agent belongs to, when it paired
 and was last seen, the sizes and times of requests and answers, and the
 pairing tokens' hashes. Never a method, an item, a field, a name or a value.
 The database tables are `agent_pairings`, `agents` and `agent_requests`.

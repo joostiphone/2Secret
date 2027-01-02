@@ -16,7 +16,7 @@ below).
 AI tool (Claude Code, Cursor, …)
    │ MCP over stdin/stdout
    ▼
-2secret mcp                       one Ed25519 key per AI tool, kept in the data folder
+2secret mcp                       one key per AI tool (Ed25519 + ML-DSA-65), kept in the data folder
    │ access.sock (a named pipe on Windows), JSON-RPC, one line per message
    ▼
 2Secret desktop app               asks you; remembers agents, permissions and a log,
@@ -42,6 +42,14 @@ AI tool (Claude Code, Cursor, …)
 - **Everything is logged** under *Settings → Desktop app → AI agents*: which
   tool asked for what, and what you answered. There you also see the connected
   tools, their standing permissions, and revoke them.
+- **Two signatures, one question after updating.** Each tool proves its
+  key with an Ed25519 and an ML-DSA-65 (post-quantum) signature, and
+  2Secret checks both. A tool you allowed before 2Secret 1.22 brings its
+  post-quantum key the first time it connects after the update: 2Secret
+  asks you once (*Remember the new key of this agent?*) and from then on
+  refuses that tool without the same key. An older `2secret mcp` (one
+  signature) still connects in 1.22 as long as it never sent a
+  post-quantum key; update it next to the app.
 - **Locking ends everything.** While 2Secret is locked no request is answered
   (the tool is told to ask you to unlock); "until 2Secret locks" permissions
   are forgotten, 8-hour permissions resume after unlocking.

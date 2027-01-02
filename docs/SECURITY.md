@@ -34,13 +34,22 @@ your master password and your Secret Key.
 | Key derivation / separation | HKDF-SHA256 |
 | Symmetric encryption | XChaCha20-Poly1305 (256-bit key, random 192-bit nonce, 128-bit tag) |
 | Public-key encryption | X25519 + ML-KEM-768 (FIPS 203) hybrid + HKDF-SHA256 + XChaCha20-Poly1305 |
-| Signatures | Ed25519; requests of agents elsewhere carry Ed25519 and ML-DSA-65 (FIPS 204), both checked |
+| Signatures | Ed25519 and ML-DSA-65 (FIPS 204), both checked: update manifests, Agent Access (`auth`), requests and calls of agents elsewhere. Ed25519 alone only where the other side is not 2Secret's: SSH keys (the user's choice) and passkeys (the website's choice, ML-DSA first) |
 | Randomness | OS CSPRNG (`getrandom`; `crypto.getRandomValues` in browsers) |
 | Unicode normalisation | NFKD for master passwords |
 
 All implementations are from the RustCrypto and dalek-cryptography projects;
 the most important ones (`chacha20poly1305`, `curve25519-dalek`) have had
 independent audits, the ML-KEM and ML-DSA implementations not yet. Ciphertexts are encoded as `2s1.` + base64url(nonce ‖ ciphertext ‖ tag).
+
+On 30 December 2026 NIST deprecated elliptic-curve cryptography on curves
+below 384 bits (X25519, Ed25519, P-256), to be disallowed after 2027
+except inside a hybrid or next to a post-quantum signature. 2Secret uses
+X25519 only together with ML-KEM-768, and from 1.22 Ed25519 only together
+with ML-DSA-65, where both have to verify. Protocol 1 of Agent Access
+(Ed25519 alone) is still taken in 1.22 from a tool that never proved an
+ML-DSA-65 key, for the tools that are not updated yet; a later version
+refuses it.
 
 ## Two-Secret Key Derivation (2SKD)
 
@@ -142,8 +151,8 @@ item's ciphertext, fails to decrypt. The decrypted item id is also checked.
 | Share links' expiry, views left, whether they have a password, their proof | yes (the proof as a SHA-256 hash) |
 | Emergency contacts, their waiting periods and requests | yes |
 | Vault keys for emergency contacts | **no** (sealed to the contact's public keys) |
-| Agents elsewhere: their X25519, ML-KEM-768 and Ed25519 public keys, which account, when paired and last seen; the hashes of open pairing codes | yes |
-| What an agent elsewhere asks and is answered; its name, the computer it runs on and its ML-DSA-65 public key | **no** (sealed to the account, signed by the agent with Ed25519 and ML-DSA-65; answers encrypted with a key from the request; the record encrypted with the account key). The server sees sizes and times |
+| Agents elsewhere: their X25519, ML-KEM-768, Ed25519 and (from 1.22, given by the owner's app) ML-DSA-65 public keys, which account, when paired and last seen; the hashes of open pairing codes | yes |
+| What an agent elsewhere asks and is answered; its name and the computer it runs on | **no** (sealed to the account, signed by the agent with Ed25519 and ML-DSA-65; answers encrypted with a key from the request; the record encrypted with the account key). The server sees sizes and times |
 
 **Unknown accounts:** the pre-login endpoint answers unknown e-mail addresses
 with stable fake salts (derived from a per-installation server secret), and
@@ -654,8 +663,15 @@ unreadable one.
 - **Agent Access** (desktop, off by default): AI tools (Claude Code,
   Cursor, any MCP client) reach the vault through `2secret mcp`, which talks
   to the app over a Unix socket in the data directory (`access.sock`, `0600`)
-  or, on Windows, a named pipe per user. Each tool has its own Ed25519 key
-  and proves it with a signature over a nonce; the app shows the program on
+  or, on Windows, a named pipe per user. Each tool has its own 32-byte seed:
+  it is the tool's Ed25519 key, and its ML-DSA-65 key follows from it
+  (HKDF-SHA256, a FIPS 204 seed). The tool proves both with two signatures
+  over a nonce from the app and a hash of both keys (protocol 2), and the
+  app checks both. The app remembers the ML-DSA-65 key the first time; a
+  tool allowed before 1.22 is asked about once (*Remember the new key of
+  this agent?*), so a forged Ed25519 signature alone cannot pin a key of
+  someone else. From then on a connection of that tool without the same
+  ML-DSA-65 key is refused: it cannot fall back to Ed25519 alone. The app shows the program on
   the other end and the program that started it (as the operating system
   reports them) and asks before the tool may connect. From then on the tool
   can search titles, user names, websites and tags, never values of
@@ -691,9 +707,13 @@ unreadable one.
   downgraded to one signature. An agent paired before agents signed with
   ML-DSA-65 has no ML-DSA-65 key in its record: the app refuses all its
   requests and tells the owner, and the agent, to pair it again. The server
-  verifies a signed header (Ed25519 only) for routing and limits only; the
-  app does not rely on it, and the server cannot read, forge or alter a
-  request or an answer. The agent's keys live in `remote-<name>.json` on
+  verifies two signed headers (Ed25519 and ML-DSA-65, over the same bytes)
+  for routing and limits only; it gets the ML-DSA-65 key from the owner's
+  app, with the confirmation or, for an agent confirmed before 1.22, once
+  from the record, and keeps it (another key is refused). Once an agent has
+  sent a valid ML-DSA-65 header, the server refuses its calls with Ed25519
+  alone. The app does not rely on the headers, and the server cannot read,
+  forge or alter a request or an answer. The agent's keys live in `remote-<name>.json` on
   its computer (`0600`). See [AGENT-PROTOCOL.md](AGENT-PROTOCOL.md).
   An agent may also ask 2Secret to sign the user in on a website in the
   user's own browser (`fill`): after consent the app hands the user name,
@@ -885,9 +905,12 @@ out.
   devices; a phone answers only while 2Secret is open there (there are no
   push notifications); and an agent elsewhere that may fill a login
   receives that login on its own computer, so that computer has to be
-  trusted with what the user allows. The header an agent's calls carry for
-  the server's routing and limits is signed with Ed25519 alone: whoever
-  could forge Ed25519 signatures could use up an agent's limits, but not
-  get a request past the app, which checks the ML-DSA-65 signature too.
+  trusted with what the user allows. Until an agent elsewhere has made one
+  call with an ML-DSA-65 header (an agent before 1.22), the server takes
+  its calls with Ed25519 alone: whoever could forge Ed25519 signatures could
+  use up such an agent's limits, but not get a request past the app, which
+  checks the ML-DSA-65 signature inside the request too.
+- Agent Access protocol 1 (Ed25519 alone) is still taken in 1.22 from a
+  tool for which the app remembers no ML-DSA-65 key.
 - 2Secret has not yet had an independent security audit. Reviews are very
   welcome.

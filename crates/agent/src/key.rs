@@ -1,13 +1,14 @@
-//! The agent's identity: an Ed25519 key, made on first use and kept in the
-//! data directory (`agent-key.json`, readable only by the user). Its
-//! fingerprint is the agent id the app shows and remembers.
+//! The agent's identity: a 32-byte seed, made on first use and kept in the
+//! data directory (`agent-key-<client>.json`, readable only by the user).
+//! The seed is the agent's Ed25519 key, and its ML-DSA-65 key follows from
+//! it ([`AgentSigner`]); the fingerprint of the Ed25519 key is the agent id
+//! the app shows and remembers.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
-use twosecret_core::agent::{agent_id, hello_challenge};
+use twosecret_core::agent::{AgentSigner, AuthParams};
 use twosecret_core::util::{b64, unb64};
 use zeroize::Zeroizing;
 
@@ -41,7 +42,7 @@ struct Stored {
 }
 
 pub struct AgentKey {
-    signing: SigningKey,
+    signer: AgentSigner,
 }
 
 impl AgentKey {
@@ -64,7 +65,7 @@ impl AgentKey {
             let _ = std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700));
         }
         let seed: Zeroizing<[u8; 32]> = Zeroizing::new(twosecret_core::util::random_bytes());
-        let key = Self { signing: SigningKey::from_bytes(&seed) };
+        let key = Self { signer: AgentSigner::from_seed(&seed) };
         let json = serde_json::to_string(&Stored { version: 1, seed: b64(&*seed) })?;
         write_private(&path, json.as_bytes())?;
         Ok(key)
@@ -72,7 +73,8 @@ impl AgentKey {
 
     /// A key that is not stored (tests, one-off use).
     pub fn ephemeral() -> Self {
-        Self { signing: SigningKey::from_bytes(&twosecret_core::util::random_bytes()) }
+        let seed: Zeroizing<[u8; 32]> = Zeroizing::new(twosecret_core::util::random_bytes());
+        Self { signer: AgentSigner::from_seed(&seed) }
     }
 
     /// The key stored in `path`, if the file holds one.
@@ -97,24 +99,28 @@ impl AgentKey {
 
     fn parse(text: &str) -> Option<Self> {
         let stored: Stored = serde_json::from_str(text).ok()?;
-        let seed: [u8; 32] = unb64(&stored.seed).ok()?.try_into().ok()?;
-        Some(Self { signing: SigningKey::from_bytes(&seed) })
+        let seed: Zeroizing<[u8; 32]> = Zeroizing::new(unb64(&stored.seed).ok()?.try_into().ok()?);
+        Some(Self { signer: AgentSigner::from_seed(&seed) })
     }
 
-    /// The public key, base64, for `hello`.
+    /// The Ed25519 public key, base64, for `hello`.
     pub fn public_key_b64(&self) -> String {
-        b64(self.signing.verifying_key().as_bytes())
+        self.signer.public_key_b64()
     }
 
-    /// The fingerprint of the public key.
+    /// The ML-DSA-65 public key, base64, for `hello`.
+    pub fn ml_dsa_public_b64(&self) -> String {
+        self.signer.ml_dsa_public_b64()
+    }
+
+    /// The fingerprint of the Ed25519 key.
     pub fn id(&self) -> String {
-        agent_id(self.signing.verifying_key().as_bytes())
+        self.signer.id()
     }
 
-    /// The signature (base64) for `auth` over the nonce (base64) from `hello`.
-    pub fn sign_hello(&self, nonce_b64: &str) -> twosecret_core::Result<String> {
-        let nonce = unb64(nonce_b64)?;
-        Ok(b64(&self.signing.sign(&hello_challenge(&nonce)).to_bytes()))
+    /// `auth`: both signatures over the nonce (base64) from `hello`.
+    pub fn sign_hello(&self, nonce_b64: &str) -> twosecret_core::Result<AuthParams> {
+        self.signer.sign_hello(nonce_b64)
     }
 }
 
@@ -133,7 +139,7 @@ fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use twosecret_core::agent::verify_hello;
+    use twosecret_core::agent::{verify_auth, HelloParams, Role, PROTOCOL};
 
     #[test]
     fn key_is_created_once_and_signs() {
@@ -144,8 +150,21 @@ mod tests {
         assert_eq!(key.id(), again.id());
         assert_eq!(key.public_key_b64(), again.public_key_b64());
         let nonce = twosecret_core::util::random_bytes::<32>();
-        let sig = key.sign_hello(&b64(&nonce)).unwrap();
-        assert_eq!(verify_hello(&key.public_key_b64(), &nonce, &sig).unwrap(), key.id());
+        let auth = key.sign_hello(&b64(&nonce)).unwrap();
+        let hello = HelloParams {
+            protocol: PROTOCOL,
+            name: "Claude Code".into(),
+            version: String::new(),
+            agent_key: key.public_key_b64(),
+            agent_key_mldsa: Some(key.ml_dsa_public_b64()),
+            parent: None,
+            role: Role::Agent,
+            browser: None,
+            extension: None,
+        };
+        let (id, ml_dsa) = verify_auth(&hello, &nonce, &auth).unwrap();
+        assert_eq!(id, key.id());
+        assert_eq!(ml_dsa, Some(again.ml_dsa_public_b64()), "the same ML-DSA key from the stored seed");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

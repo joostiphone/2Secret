@@ -121,7 +121,9 @@ CREATE TABLE IF NOT EXISTS agents (
     created_at   INTEGER NOT NULL,
     expires_at   INTEGER NOT NULL,
     last_seen_at INTEGER,
-    revoked_at   INTEGER NOT NULL DEFAULT 0
+    revoked_at   INTEGER NOT NULL DEFAULT 0,
+    ml_dsa       TEXT,
+    ml_dsa_seen  INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS agents_account ON agents(account_id);
 CREATE TABLE IF NOT EXISTS agent_requests (
@@ -220,6 +222,16 @@ impl Db {
             })?;
         if !has_avatar {
             conn.execute("ALTER TABLE accounts ADD COLUMN avatar TEXT", [])?;
+        }
+        // Added in 1.22: an agent's ML-DSA-65 key (from the owner's app),
+        // and whether the agent signed a call with it.
+        let has_ml_dsa: bool =
+            conn.query_row("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name = 'ml_dsa'", [], |r| {
+                r.get::<_, i64>(0).map(|n| n > 0)
+            })?;
+        if !has_ml_dsa {
+            conn.execute("ALTER TABLE agents ADD COLUMN ml_dsa TEXT", [])?;
+            conn.execute("ALTER TABLE agents ADD COLUMN ml_dsa_seen INTEGER NOT NULL DEFAULT 0", [])?;
         }
         conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1')", [])?;
         Ok(Self { conn: Arc::new(Mutex::new(conn)) })
@@ -530,5 +542,28 @@ mod tests {
         let db = Db::init(conn).unwrap();
         let conn = db.conn.lock().unwrap();
         assert_eq!(key_rev(&conn, "v").unwrap(), 0);
+    }
+
+    #[test]
+    fn databases_from_1_21_get_the_ml_dsa_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE accounts (id TEXT PRIMARY KEY);
+             CREATE TABLE agents (
+                 id TEXT PRIMARY KEY, account_id TEXT NOT NULL, x25519 TEXT NOT NULL, ml_kem TEXT NOT NULL,
+                 ed25519 TEXT NOT NULL, token_hash TEXT, proof TEXT, record TEXT, created_at INTEGER NOT NULL,
+                 expires_at INTEGER NOT NULL, last_seen_at INTEGER, revoked_at INTEGER NOT NULL DEFAULT 0
+             );
+             INSERT INTO accounts VALUES ('a');
+             INSERT INTO agents (id, account_id, x25519, ml_kem, ed25519, record, created_at, expires_at)
+                 VALUES ('g', 'a', 'x', 'k', 'e', 'r', 1, 1);",
+        )
+        .unwrap();
+        let db = Db::init(conn).unwrap();
+        let conn = db.conn.lock().unwrap();
+        let (ml_dsa, seen): (Option<String>, bool) = conn
+            .query_row("SELECT ml_dsa, ml_dsa_seen FROM agents WHERE id = 'g'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((ml_dsa, seen), (None, false), "agents from before keep working with Ed25519 alone");
     }
 }

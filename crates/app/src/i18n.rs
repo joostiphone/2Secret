@@ -873,6 +873,8 @@ static TABLE: &[Entry] = &[
     ("agent.clear_log", "Clear", "Wissen"),
     ("agent.title_connect", "Allow an AI agent to connect?", "AI-agent laten verbinden?"),
     ("agent.title", "An AI agent asks for access", "Een AI-agent vraagt toegang"),
+    ("agent.title_connect_pq", "Remember the new key of this agent?", "Nieuwe sleutel van deze agent onthouden?"),
+    ("agent.connect_pq_ask", "{agent}, which you allowed before, now connects with a post-quantum key (ML-DSA-65) as well. That is expected once, after 2Secret was updated. If you allow it, 2Secret remembers the new key and from then on requires it.", "{agent}, dat je eerder toestond, verbindt nu ook met een post-quantumsleutel (ML-DSA-65). Dat gebeurt één keer, nadat 2Secret is bijgewerkt. Sta je het toe, dan onthoudt 2Secret de nieuwe sleutel en eist hem vanaf dan."),
     ("agent.connect_ask", "{agent} wants to connect to 2Secret. It can then search the titles, user names and websites of your items. It never gets a password, a one-time code or notes without asking you first.", "{agent} wil verbinden met 2Secret. Het kan dan de titels, gebruikersnamen en websites van je items zoeken. Het krijgt nooit een wachtwoord, eenmalige code of notities zonder je eerst te vragen."),
     ("agent.read_ask", "{agent} wants to read {fields} of \u{201c}{item}\u{201d}.", "{agent} wil {fields} van \u{201c}{item}\u{201d} lezen."),
     ("agent.read_many_ask", "{agent} wants to read these values:", "{agent} wil deze waarden lezen:"),

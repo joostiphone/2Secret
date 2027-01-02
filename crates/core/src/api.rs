@@ -519,12 +519,28 @@ pub struct AgentDto {
     pub expires_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen_at: Option<i64>,
+    /// The agent's ML-DSA-65 public key (base64) the server checks its
+    /// calls with, once the owner's app gave it (from 1.22).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_dsa: Option<String>,
 }
 
 /// `PUT /agents/{id}`: the owner confirms an agent with its encrypted record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ConfirmAgentRequest {
     pub record: EncString,
+    /// The agent's ML-DSA-65 public key (base64) from its proof, for the
+    /// server's check of [`crate::agent_remote::HTTP_HEADER_MLDSA`] (from
+    /// 1.22; a server from before ignores it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_dsa: Option<String>,
+}
+
+/// `PUT /agents/{id}/ml-dsa`: the owner's app gives the server the ML-DSA-65
+/// key of an agent confirmed before 1.22, from the agent's encrypted record.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentMlDsaRequest {
+    pub ml_dsa: String,
 }
 
 /// `POST /agent/requests`: a sealed request from an agent.

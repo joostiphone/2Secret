@@ -15,6 +15,11 @@
 //!
 //! Every unlocked device of the account sees a request; the first answer
 //! counts and the question closes on the others.
+//!
+//! The server checks the ML-DSA-65 signature of an agent's calls too
+//! (`twosecret_core::agent_remote::HTTP_HEADER_MLDSA`), with the key this
+//! app gives it: with the confirmation, and for an agent confirmed before
+//! 1.22 once from its record ([`give_server_ml_dsa_keys`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,6 +70,9 @@ pub static REMOTE: GlobalSignal<Vec<RemoteAgent>> = Signal::global(Vec::new);
 pub static REMOTE_ERROR: GlobalSignal<Option<String>> = Signal::global(|| None);
 /// The list should be fetched again at the next round.
 static REFRESH: AtomicBool = AtomicBool::new(true);
+/// Agents whose ML-DSA-65 key this app offered the server since it started:
+/// once each, so a server from before 1.22 is not asked on every refresh.
+static ML_DSA_OFFERED: std::sync::Mutex<Option<HashSet<String>>> = std::sync::Mutex::new(None);
 
 /// A pending agent that proved it holds the pairing code.
 #[derive(Clone, PartialEq)]
@@ -205,13 +213,16 @@ async fn poll_loop() {
 async fn refresh_list(client: &Client) {
     match client.agents().await {
         Ok(dtos) => {
-            let list = {
+            let server_has: HashSet<String> =
+                dtos.iter().filter(|d| d.ml_dsa.is_some()).map(|d| d.id.clone()).collect();
+            let list: Vec<RemoteAgent> = {
                 let guard = SESSION.peek();
                 match guard.as_ref() {
                     Some(session) => dtos.into_iter().filter_map(|d| describe_dto(session, d)).collect(),
                     None => Vec::new(),
                 }
             };
+            give_server_ml_dsa_keys(client, &list, &server_has).await;
             if *REMOTE.peek() != list {
                 *REMOTE.write() = list;
             }
@@ -221,6 +232,26 @@ async fn refresh_list(client: &Client) {
         }
         Err(e) if server_too_old(&e) => *REMOTE_ERROR.write() = Some(t("remote.server_old").to_string()),
         Err(_) => {}
+    }
+}
+
+/// Give the server the ML-DSA-65 key of each confirmed agent it has none
+/// for, from the agent's record: the agents confirmed before 1.22. The
+/// server sets a key once and refuses another one, so a device cannot swap
+/// it later; a server from before 1.22 answers 404, and the agent's calls
+/// stay checked with Ed25519 there.
+async fn give_server_ml_dsa_keys(client: &Client, list: &[RemoteAgent], server_has: &HashSet<String>) {
+    let missing: Vec<(String, String)> = list
+        .iter()
+        .filter(|a| !server_has.contains(&a.id))
+        .filter_map(|a| Some((a.id.clone(), a.confirmed.as_ref()?.0.ml_dsa.as_ref()?.to_b64())))
+        .filter(|(id, _)| {
+            let mut offered = ML_DSA_OFFERED.lock().unwrap_or_else(|e| e.into_inner());
+            offered.get_or_insert_with(HashSet::new).insert(id.clone())
+        })
+        .collect();
+    for (id, key) in missing {
+        let _ = client.set_agent_ml_dsa(&id, &key).await;
     }
 }
 
@@ -503,7 +534,9 @@ async fn confirm(found: Found) {
             .and_then(|enc| client_for(session).map(|c| (c, enc)).map_err(|e| client_error(&e)))
     };
     let result = match sealed {
-        Ok((client, enc)) => client.confirm_agent(&found.id, enc).await.map_err(|e| client_error(&e)),
+        Ok((client, enc)) => {
+            client.confirm_agent(&found.id, enc, found.ml_dsa.clone()).await.map_err(|e| client_error(&e))
+        }
         Err(e) => Err(e),
     };
     match result {
