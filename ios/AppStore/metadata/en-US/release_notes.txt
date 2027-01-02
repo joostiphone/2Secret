@@ -1,4 +1,4 @@
-Merge items, and ignore a Watchtower warning you can't act on.
+Post-quantum signatures for AI agents.
 
-- Merge two items into one, for example the same login saved twice. Where they differ, you choose per field what to keep; nothing else is lost, and the other item goes to the trash.
-- Watchtower: ignore a warning for one item, with a reason, such as a weak password on a device that can't take a longer one. It syncs with the item and comes back when the password changes. A password found in a data breach can't be ignored.
+- An AI tool that uses your vault now proves who it is with two signatures, a classic one and a post-quantum one (ML-DSA-65), and 2Secret checks both.
+- Agents on another computer also sign every call to your sync server with both. Agents you confirmed before keep working; 2Secret gives the server their post-quantum key once by itself.

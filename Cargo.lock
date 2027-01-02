@@ -7355,7 +7355,7 @@ dependencies = [
 
 [[package]]
 name = "twosecret-agent"
-version = "1.21.0"
+version = "1.22.0"
 dependencies = [
  "futures-util",
  "reqwest",
@@ -7370,7 +7370,7 @@ dependencies = [
 
 [[package]]
 name = "twosecret-app"
-version = "1.21.0"
+version = "1.22.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -7414,7 +7414,7 @@ dependencies = [
 
 [[package]]
 name = "twosecret-cli"
-version = "1.21.0"
+version = "1.22.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -7434,7 +7434,7 @@ dependencies = [
 
 [[package]]
 name = "twosecret-client"
-version = "1.21.0"
+version = "1.22.0"
 dependencies = [
  "axum",
  "ed25519-dalek 2.2.0",
@@ -7458,7 +7458,7 @@ dependencies = [
 
 [[package]]
 name = "twosecret-core"
-version = "1.21.0"
+version = "1.22.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2",
@@ -7499,7 +7499,7 @@ dependencies = [
 
 [[package]]
 name = "twosecret-server"
-version = "1.21.0"
+version = "1.22.0"
 dependencies = [
  "anyhow",
  "axum",

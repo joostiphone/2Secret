@@ -1,14 +1,13 @@
-2Secret 1.21.0
+2Secret 1.22.0
 
 WHAT'S NEW
-- Merge two items into one, for example the same login saved twice or brought in twice by an import. Open an item, tap the "..." menu and choose "Merge with...", or select two items in the list and tap "Merge". Where the two differ (title, password, a field), you choose per field: this one, the other one, or both. Websites, tags, notes, attachments and passkeys are combined, a password you don't keep goes to the password history, and the other item goes to the trash.
-- Watchtower: ignore a warning for one item, with a reason, for example a weak password on a router that can't take a longer one. It no longer counts in the score and shows under "Ignored warnings", where "Show again" undoes it. It syncs with the item, so it holds on all your devices and for everyone you share the vault with. A password found in a data breach can't be ignored.
+- Post-quantum signatures for AI agents. An AI tool that uses your vault now proves who it is with two signatures, a classic one (Ed25519) and a post-quantum one (ML-DSA-65), and 2Secret checks both. This follows the advice NIST published on 30 December 2026.
+- Agents on another computer ("Agents elsewhere") now also sign every call to your sync server with both signatures. When you confirm an agent, 2Secret gives the server the agent's post-quantum key; for agents you confirmed before, it does so once by itself.
+- On a computer, a tool you allowed before asks once after the update: "Remember the new key of this agent?". This is expected once per tool.
 
 PLEASE TEST
-1. Merge two items: make two logins for the same website with different passwords, merge them, and pick the other password. Check that the merged item has both websites, that the old password is in the password history, and that the other item is in the trash.
-2. Also try merging by selecting two items in the list and tapping "Merge", and try "Keep ... instead".
-3. In Watchtower, open a list (for example Weak passwords), tap "Ignore" next to an item and give a reason. Check that the score goes up and the warning shows under "Ignored warnings" on your other devices too. Then tap "Show again".
-4. Change the password of an item with an ignored warning: the warning should come back if the new password is weak too.
-5. Syncing with your other devices: add or change an item on one device and check it shows on the other.
+1. If you use an agent elsewhere: let it ask for something while 2Secret is open on your iPhone, and check that the question shows and the answer reaches the agent.
+2. Pair a new agent elsewhere (Settings, Agents elsewhere) and confirm it on your iPhone. Check that it can ask right away.
+3. Syncing with your other devices: add or change an item on one device and check it shows on the other.
 
 Found something? Take a screenshot and share it as beta feedback, or send feedback from the TestFlight app.
